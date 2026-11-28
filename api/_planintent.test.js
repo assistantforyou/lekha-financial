@@ -11,6 +11,18 @@ const T = 1_800_000_000_000, MIN = 60e3;
 (async () => {
   const P = await import(pathToFileURL(path.join(__dirname, "..", "app", "src", "lib", "planIntent.js")).href);
 
+  // two visible tabs both find a picked plan after sign-in: one carries it on, or two checkouts cancel each other out
+  {
+    let held = false;
+    const locks = { request: async (name, o, job) => { assert.strictEqual(o.ifAvailable, true); if (held) return job(null); held = true; try { return await job({ name }); } finally { held = false; } } };
+    let runs = 0, release; const wait = new Promise((r) => { release = r; });
+    const first = P.oneTab(async () => { runs++; await wait; return true; }, locks);
+    assert.strictEqual(await P.oneTab(async () => { runs++; return true; }, locks), false, "the second tab stands back");
+    release(); assert.strictEqual(await first, true); assert.strictEqual(runs, 1);
+    assert.strictEqual(await P.oneTab(() => "later", locks), "later", "free again afterwards");
+    assert.strictEqual(await P.oneTab(() => "no lock support", null), "no lock support");
+  }
+
   // the route carries the plan
   const q = (s) => new URLSearchParams(s);
   assert.strictEqual(P.planFromQuery(q("plan=paid")), "paid");

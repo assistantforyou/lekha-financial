@@ -54,6 +54,13 @@ export function takePlan(plan, email, store = local(), now = Date.now()) {
   return mine
 }
 
+/* Run `job` only if no other tab of this site is running it (resolves false for the tab that stands back). Two visible
+   tabs can wake up signed in together, and two checkout requests at once cancel each other out. */
+export function oneTab(job, locks = typeof navigator !== "undefined" ? navigator.locks : null) {
+  if (!locks) return Promise.resolve(job())
+  return locks.request("lekha-plan-resume", { ifAvailable: true }, (lock) => (lock ? job() : false))
+}
+
 /* What the signed-in account does with the picked plan: the same rules as the buttons on the Plans page.
    `me` is the verified record from /api/auth/me. */
 export function nextStep(plan, me) {

@@ -16,6 +16,16 @@ async function reauth(u, password, res) {
   return true;
 }
 
+// Supabase caps the account e-mails it sends (a few an hour with its built-in sender). When that is what refused us,
+// say that no e-mail went, rather than blaming the visitor, and log it so the owner can find it.
+function tooMany(res, body) {
+  if (body && body.error_code === "over_email_send_rate_limit") {
+    console.error(JSON.stringify({ event: "auth_email_limit" }));
+    return res.status(429).json({ error: "We could not send the e-mail right now. Check your inbox for an earlier one, or try again later.", code: "email_limit" });
+  }
+  return res.status(429).json({ error: "Too many attempts. Wait a few minutes." });
+}
+
 const audit = require("../_audit");
 const handle = async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -27,7 +37,8 @@ const handle = async (req, res) => {
   if (action === "me" && req.method === "GET") {
     const u = await userFrom(req);
     if (!u) return res.status(401).json({ error: "Not signed in." });
-    return res.status(200).json(publicProfile(await profile(u)));
+    // the address as the sign-in service knows it now: the profile row keeps the one from the first visit
+    return res.status(200).json({ ...publicProfile(await profile(u)), email: u.email });
   }
 
   // Is this a brand-new install with no account yet? The owner sign-in page uses this to show
@@ -51,7 +62,7 @@ const handle = async (req, res) => {
       ? await gotrue(withRedirect("signup", callbackUrl(req)), { method: "POST", body: JSON.stringify({ email, password }) })
       : await gotrue("token?grant_type=password", { method: "POST", body: JSON.stringify({ email, password }) });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 429) return res.status(429).json({ error: "Too many attempts. Wait a few minutes." });
+    if (r.status === 429) return tooMany(res, j);
     if (r.status >= 500) return res.status(503).json({ error: "Account service temporarily unavailable. Try again shortly." });
     if (action === "login" && !r.ok) return res.status(400).json({ error: "Wrong email or password, or the email is not confirmed yet." });
     // sign-up never says whether an address is already registered: same answer either way
@@ -81,7 +92,7 @@ const handle = async (req, res) => {
     if (EMAIL.test(email)) {
       const r = await gotrue(withRedirect("recover", callbackUrl(req)), { method: "POST", body: JSON.stringify({ email }) }).catch(() => null);
       if (!r || r.status >= 500) return res.status(503).json({ error: "Recovery email is temporarily unavailable. Try again shortly." });
-      if (r.status === 429) return res.status(429).json({ error: "Too many requests. Wait a few minutes." });
+      if (r.status === 429) return tooMany(res, await r.json().catch(() => ({})));
     }
     return res.status(200).json({ ok: true, message: "If that email has an account, a reset link is on its way." });
   }

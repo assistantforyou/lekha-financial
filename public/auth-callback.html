@@ -18,6 +18,7 @@
   input{display:block;width:100%;margin-top:4px;padding:11px 12px;font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:8px}
   input:focus{outline:2px solid var(--accent);outline-offset:1px}
   .btn{display:block;width:100%;padding:12px 14px;font:inherit;font-weight:600;text-align:center;text-decoration:none;color:var(--accent-fg);background:var(--accent);border:0;border-radius:8px;cursor:pointer}
+  .btn{overflow-wrap:anywhere}
   .btn[disabled]{opacity:.6;cursor:default}
   .btn.ghost{color:var(--fg);background:transparent;border:1px solid var(--line);margin-top:10px}
   .msg{min-height:20px;margin:0 0 12px;font-size:14px}
@@ -26,8 +27,10 @@
 </head>
 <body>
 <main id="card" aria-live="polite"><p class="brand">LEKHA Financials</p><p>One moment…</p></main>
+<script src="/pt-signin.js"></script>
 <script>
 (function () {
+  var S = window.PT_SIGNIN;
   var card = document.getElementById("card");
   var h = new URLSearchParams((location.hash || "").replace(/^#/, ""));
   var q = new URLSearchParams(location.search);
@@ -42,9 +45,24 @@
     card.innerHTML = "<p class='brand'>LEKHA Financials</p><h1>" + esc(title) + "</h1>" + (text ? "<p>" + esc(text) + "</p>" : "") + (extra || "");
   }
   var toLogin = "<a class='btn' href='/login.html'>Go to sign in</a>";
+  function leave(next) { location.replace(next || "/"); }
+  /* what happened to the sign-in (public/pt-signin.js): straight in, one click with the address shown, or by hand */
+  function arrive(r, title) {
+    if (r.step === "enter") { show(title, "Signing you in…"); leave(r.next); return; }
+    if (r.step === "ask") {
+      show(title, r.other ? "This browser is signed in as " + r.other + ". Switch to " + r.email + "?" : "Continue to your account.",
+        "<button class='btn' id='enter' type='button'>Continue as " + esc(r.email) + "</button>" +
+        (r.other ? "<a class='btn ghost' href='/'>Stay signed in as before</a>" : "<a class='btn ghost' href='/login.html'>Use a different account</a>"));
+      document.getElementById("enter").addEventListener("click", function () { if (S.enter(r.session)) leave(r.next); else leave("/login.html"); });
+      return;
+    }
+    show(title, "Your account is ready. Sign in to continue.", toLogin);
+  }
 
   if (failure) {
-    show("This link is no longer valid", "It has expired or has already been used. Return to sign in and request a new link.", toLogin);
+    // already signed in here (the link was opened a second time): nothing is wrong
+    if (S && S.session()) { show("You are signed in", "That link had already been used.", "<a class='btn' href='/'>Continue</a>"); return; }
+    show("This link is no longer valid", "It has expired or has already been used. If your email is already confirmed, just sign in.", toLogin);
     return;
   }
   // secure email change: the first of the two links returns only a notice; say so instead of silently leaving
@@ -56,12 +74,15 @@
   if (!token) { location.replace("/"); return; }
 
   if (type === "recovery") {
-    card.innerHTML = "<p class='brand'>LEKHA Financials</p><h1>Choose a new password</h1><p>Use 8 to 72 characters.</p>" +
+    card.innerHTML = "<p class='brand'>LEKHA Financials</p><h1>Choose a new password</h1><p id='who'>Use 8 to 72 characters.</p>" +
       "<form id='f' novalidate><label>New password<input id='p1' type='password' autocomplete='new-password' minlength='8' maxlength='72' required></label>" +
       "<label>Repeat it<input id='p2' type='password' autocomplete='new-password' minlength='8' maxlength='72' required></label>" +
       "<div class='msg' id='m' role='status'></div><button class='btn' id='go' type='submit'>Save new password</button></form>";
     var f = document.getElementById("f"), m = document.getElementById("m"), go = document.getElementById("go");
     document.getElementById("p1").focus();
+    // say whose password this is before it is changed
+    fetch("/api/auth/me", { headers: { Authorization: "Bearer " + token } }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { var w = document.getElementById("who"); if (w && j && j.email) w.textContent = "For " + j.email + ". Use 8 to 72 characters."; }).catch(function () {});
     f.addEventListener("submit", function (ev) {
       ev.preventDefault();
       var a = document.getElementById("p1").value, b = document.getElementById("p2").value;
@@ -72,7 +93,7 @@
       fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ password: a }) })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
         .then(function (r) {
-          if (r.ok) { show("Password updated", "You can now sign in with your new password.", toLogin); return; }
+          if (r.ok) { if (!S) { show("Password updated", "You can now sign in with your new password.", toLogin); return; } show("Password updated", "Signing you in…"); S.afterReset(token, a).then(function (x) { arrive(x, "Password updated"); }); return; }
           go.disabled = false; m.className = "msg bad";
           m.textContent = (r.j && r.j.error) || "The password could not be changed. The link may have expired; request a new one.";
         })
@@ -81,9 +102,9 @@
     return;
   }
   if (type === "email_change") { show("Email address updated", "Sign in with your new email address.", toLogin); return; }
-  // a plan picked before sign-up is still waiting (app/src/lib/planIntent.js): the page it was picked on carries on by itself
-  var plan = false; try { var w = JSON.parse(localStorage.getItem("ptpub.v1.app.planIntent") || "null"); plan = !!w && Date.now() - w.at <= 36e5; } catch (e) {}
-  show("Email confirmed", plan ? "Your account is ready. Go back to the page where you chose your plan, or sign in here to continue with it." : "Your account is ready. Sign in to continue.", toLogin);
+  if (!S) { show("Email confirmed", "Your account is ready. Sign in to continue.", toLogin); return; }
+  show("Email confirmed", "Signing you in…");
+  S.finish(h).then(function (r) { arrive(r, "Email confirmed"); }, function () { show("Email confirmed", "Sign in to continue.", toLogin); });
 })();
 </script>
 </body>

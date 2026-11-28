@@ -22,7 +22,7 @@ import { date, dateTime, num, pct } from "@/lib/fmt"
 import { cn } from "@/lib/utils"
 import { QUOTAS } from "@/lib/entitlements"
 import PlanSignup from "@/components/PlanSignup"
-import { abandonPlan, forgetPlan, isPicked, nextStep, pendingPlan, planFromQuery, planPath, rememberPlan, takePlan } from "@/lib/planIntent"
+import { abandonPlan, forgetPlan, isPicked, nextStep, oneTab, pendingPlan, planFromQuery, planPath, rememberPlan, takePlan } from "@/lib/planIntent"
 
 const Field = ({ label, id, children, hint }) => <div className="space-y-1.5"><Label htmlFor={id}>{label}</Label>{children}{hint && <p className="text-[12px] text-muted-foreground">{hint}</p>}</div>
 const Seg = ({ value, onChange, options, label }) => <div role="group" aria-label={label} className="inline-flex rounded-md border border-border p-0.5">{options.map(([v, l]) => <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className={cn("rounded px-3 py-1.5 text-[13px] transition", value === v ? "bg-accent font-semibold text-foreground" : "text-muted-foreground hover:text-foreground")}>{l}</button>)}</div>
@@ -172,7 +172,12 @@ export function Plans({ item, navigate, me, route }) {
     if (!signedIn || !wanted || pendingPlan() !== wanted) return
     const resume = async () => {
       if (document.visibilityState !== "visible" || resuming.current) return   // two tabs can wake up signed in: the one being looked at carries on
-      resuming.current = true; setBusy(wanted)
+      resuming.current = true
+      oneTab(carryOn).then((ran) => { if (ran === false) resuming.current = false })   // another tab has it
+    }
+    const carryOn = async () => {
+      if (pendingPlan() !== wanted) return
+      setBusy(wanted)
       try {
         // a first sign-in on this browser pulls the account's saved data and may reload the page: let that happen first
         const pulled = await Promise.race([window.PT_SYNC && window.PT_SYNC.first, new Promise((r) => setTimeout(r, 8000))])

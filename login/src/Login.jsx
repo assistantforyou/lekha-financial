@@ -5,38 +5,22 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
-const SKEY = "ptpub.v1.session"
+// Session storage, return addresses and the wait for a confirmation e-mail: public/pt-signin.js, loaded by login.html.
+const S = () => window.PT_SIGNIN
 
-// Where to send the visitor once they are signed in. The wall on the analyst
-// passes ?next=<path they came from>; only same-origin paths are accepted so a
-// crafted link cannot bounce someone off-site.
+// Where to send the visitor once they are signed in. The wall on the analyst and the tour pass ?next=<path they came
+// from>; a sign-up made earlier in this browser remembers it too. Only paths on this site are accepted.
 function nextUrl() {
   try {
     let p = new URLSearchParams(location.search).get("next")
-    if (!p) return "/"
+    if (!p) return S().pending()?.next || "/"
     // The wall encodes it once so the link survives; URLSearchParams already
     // decoded one layer, so undo a second layer only when it decodes cleanly.
     try { p = decodeURIComponent(p) } catch (e) {}
-    if (!p.startsWith("/") || p.startsWith("//")) return "/"
-    return p
+    return S().safeNext(p, location.origin)
   } catch (e) {
     return "/"
   }
-}
-
-function session() {
-  try {
-    return JSON.parse(localStorage.getItem(SKEY) || "null")
-  } catch {
-    return null
-  }
-}
-
-function save(s) {
-  try {
-    if (s) localStorage.setItem(SKEY, JSON.stringify(s))
-    else localStorage.removeItem(SKEY)
-  } catch {}
 }
 
 async function post(path, body) {
@@ -49,13 +33,6 @@ async function post(path, body) {
   return { ok: r.ok, status: r.status, j }
 }
 
-async function me(token) {
-  const r = await fetch("/api/auth/me", {
-    headers: { Authorization: "Bearer " + token },
-  })
-  return r.ok ? r.json().catch(() => null) : null
-}
-
 export default function Login() {
   const [mode, setMode] = React.useState(() => {
     try {
@@ -65,7 +42,7 @@ export default function Login() {
   })
   const [busy, setBusy] = React.useState(false)
   const [msg, setMsg] = React.useState({ text: "", kind: "" })
-  const [email, setEmail] = React.useState("")
+  const [email, setEmail] = React.useState(() => S().pending()?.email || "")
   const [password, setPassword] = React.useState("")
   const [repeat, setRepeat] = React.useState("")
   const first = React.useRef(null)
@@ -78,12 +55,8 @@ export default function Login() {
         if (alive && j && j.needed) setMode("setup")
       })
       .catch(() => {})
-    const s = session()
-    if (s && s.access_token) {
-      me(s.access_token).then((u) => {
-        if (u) location.replace(nextUrl())
-      })
-    }
+    // already signed in (an expired access token is renewed): no form to fill in
+    S().restore().then((ok) => { if (ok && alive) location.replace(nextUrl()) })
     return () => {
       alive = false
     }
@@ -93,31 +66,45 @@ export default function Login() {
     first.current?.focus()
   }, [mode])
 
+  // the confirmation link opened in another tab of this browser signs in there: follow it
+  React.useEffect(() => {
+    const back = nextUrl()
+    const f = (e) => { if (e.key === S().SESSION_KEY && S().session()) location.replace(back) }
+    window.addEventListener("storage", f)
+    return () => window.removeEventListener("storage", f)
+  }, [])
+
+  // While the confirmation e-mail is outstanding: sign in with what was just typed when the visitor comes back.
+  const signingIn = React.useRef(null)   // a click during a silent try shares its answer
+  function tryLogin() {
+    if (signingIn.current) return signingIn.current
+    const attempt = async () => {
+      try {
+        const r = await post("/api/auth/login", { email: email.trim(), password })
+        if (!r.ok || !r.j.session) return { ok: false, error: r.j?.error }
+        const back = nextUrl()
+        S().enter(r.j.session)
+        location.replace(back)
+        return { ok: true }
+      } catch {
+        return { ok: false, error: "Could not reach the server." }
+      }
+    }
+    return (signingIn.current = attempt().finally(() => { signingIn.current = null }))
+  }
+  React.useEffect(() => {
+    if (mode !== "confirm") return
+    return S().waitFor(async () => (await tryLogin()).ok)
+  }, [mode])
+
   async function signIn(ev) {
     ev.preventDefault()
     if (busy) return
     setBusy(true)
     setMsg({ text: "", kind: "" })
-    try {
-      const r = await post("/api/auth/login", {
-        email: email.trim(),
-        password,
-      })
-      if (!r.ok || !r.j.session) {
-        setMsg({ text: r.j?.error || "Wrong email or password.", kind: "err" })
-        return
-      }
-      save(r.j.session)
-      const u = await me(r.j.session.access_token)
-      if (!u) {
-        save(null)
-        setMsg({ text: "That session could not be verified.", kind: "err" })
-        return
-      }
-      location.replace(nextUrl())
-    } catch {
-      setMsg({ text: "Could not reach the server.", kind: "err" })
-    } finally {
+    const r = await tryLogin()
+    if (!r.ok) {
+      setMsg({ text: r.error || "Wrong email or password.", kind: "err" })
       setBusy(false)
     }
   }
@@ -148,14 +135,29 @@ export default function Login() {
         window.ptTrack && window.ptTrack("CompleteRegistration", { status: true, content_name: "Free", value: 0, currency: "THB", ...extra }, "reg")
       } catch {}
       if (r.j.session) {
-        save(r.j.session)
-        location.replace(nextUrl())
+        const back = nextUrl()
+        S().enter(r.j.session)
+        location.replace(back)
       } else {
-        setMode("login")
-        setPassword("")
-        setRepeat("")
-        setMsg({ text: r.j.message || "Account created. Sign in.", kind: "ok" })
+        // the link, opened in this browser, signs in and returns here; the password stays in memory for the wait
+        S().remember(email, nextUrl())
+        setMode("confirm")
       }
+    } catch {
+      setMsg({ text: "Could not reach the server.", kind: "err" })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resend() {
+    if (busy) return
+    setBusy(true)
+    setMsg({ text: "", kind: "" })
+    try {
+      const r = await post("/api/auth/signup", { email: email.trim(), password })
+      if (r.ok) S().remember(email)
+      setMsg(r.ok ? { text: "A new link is on its way.", kind: "ok" } : { text: r.j?.error || "Could not send the link.", kind: "err" })
     } catch {
       setMsg({ text: "Could not reach the server.", kind: "err" })
     } finally {
@@ -171,6 +173,7 @@ export default function Login() {
     setMsg({ text: "", kind: "" })
     try {
       const r = await post("/api/auth/recover", { email: email.trim() })
+      if (r.ok) S().remember(email, new URLSearchParams(location.search).get("next") ? nextUrl() : undefined)
       setMsg({
         text: r.j?.message || "Check your email.",
         kind: r.ok ? "ok" : "err",
@@ -180,7 +183,7 @@ export default function Login() {
     }
   }
 
-  const setup = mode === "setup"
+  const setup = mode === "setup", waiting = mode === "confirm"
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center px-6 py-16">
@@ -194,10 +197,23 @@ export default function Login() {
 
       <div className="w-full max-w-[288px]">
         <h1 className="mb-8 text-center text-[15px] font-normal tracking-[0.01em] text-foreground">
-          {setup ? "Create account" : "Sign in"}
+          {waiting ? "Check your email" : setup ? "Create account" : "Sign in"}
         </h1>
 
-        <form onSubmit={setup ? create : signIn} className="space-y-4">
+        {waiting && (
+          <div className="space-y-4 text-center" data-signin="confirm">
+            <p className="text-[14px] leading-relaxed">A confirmation link is on its way to <b className="break-all">{email.trim()}</b></p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">Open it on this device and you are signed in. If you open it somewhere else, come back to this page. Nothing after a few minutes? Check your spam folder.</p>
+            <Button type="button" className="w-full" disabled={busy} onClick={async () => { setBusy(true); setMsg({ text: "", kind: "" }); const r = await tryLogin(); if (!r.ok) { setMsg({ text: r.error || "Not confirmed yet.", kind: "err" }); setBusy(false) } }}>I have confirmed, sign in</Button>
+            <div className="flex flex-col items-center gap-2">
+              <Button type="button" variant="link" disabled={busy} onClick={resend} className="h-auto px-0 text-[13px]">Send the link again</Button>
+              <Button type="button" variant="link" onClick={() => { setMsg({ text: "", kind: "" }); setPassword(""); setRepeat(""); setMode("setup") }} className="h-auto px-0 text-[13px]">Use a different email</Button>
+              <Button type="button" variant="link" onClick={recover} className="h-auto px-0 text-[13px]">Already had an account? Reset the password</Button>
+            </div>
+          </div>
+        )}
+
+        {!waiting && <form onSubmit={setup ? create : signIn} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="email">Email</Label>
             <Input
@@ -255,10 +271,10 @@ export default function Login() {
                 ? "Create account"
                 : "Sign in"}
           </Button>
-        </form>
+        </form>}
 
         {setup && <ReleasePolicies />}
-        {!setup && (
+        {mode === "login" && (
           <Button
             type="button"
             variant="link"
@@ -269,7 +285,7 @@ export default function Login() {
           </Button>
         )}
 
-        {true && (
+        {!waiting && (
           <Button
             type="button"
             variant="link"

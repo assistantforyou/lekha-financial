@@ -4,9 +4,11 @@ import { capture, identify, reset } from "@/lib/analytics"
 const post = (path, body, auth) => api(path, { method: "POST", body: body || {}, auth })
 /* Events carry counts and plan names only. Identity is the Supabase user id, never the e-mail address. */
 const signIn = (j, event) => { if (j && j.session && j.session.user_id) identify(j.session.user_id, { surface: "app" }); capture(event) }
-export const login = async (email, password) => { const j = await post("/api/auth/login", { email, password }); window.PT_AUTH.setSession(j.session); signIn(j, "signed_in"); return j }
-export const signup = async (email, password) => { const j = await post("/api/auth/signup", { email, password }); if (j.session) { window.PT_AUTH.setSession(j.session); signIn(j, "signup_completed") } return j }
-export const recover = async (email) => { const j = await post("/api/auth/recover", { email }); capture("password_recovery_requested"); return j }
+export const login = async (email, password) => { const j = await post("/api/auth/login", { email, password }); window.PT_SIGNIN.forget(); window.PT_AUTH.setSession(j.session); signIn(j, "signed_in"); return j }
+/* An e-mail asked for here signs this browser in when its link is opened, and brings it back to this screen (public/pt-signin.js). */
+const here = () => location.pathname + location.search + location.hash
+export const signup = async (email, password) => { const j = await post("/api/auth/signup", { email, password }); if (j.session) { window.PT_AUTH.setSession(j.session); signIn(j, "signup_completed") } else window.PT_SIGNIN.remember(email, here()); return j }
+export const recover = async (email) => { const j = await post("/api/auth/recover", { email }); window.PT_SIGNIN.remember(email); capture("password_recovery_requested"); return j }
 export const logout = async () => { await post("/api/auth/logout", {}, true).catch(() => {}); capture("signed_out"); window.PT_AUTH.setSession(null); reset(); try { window.PT_SYNC && PT_SYNC.reset() } catch (e) {} }
 export const changePassword = async (password) => { const j = await post("/api/auth/password", { password }, true); capture("password_changed"); return j }
 export const changeEmail = async (email, password) => { const j = await post("/api/auth/email", { email, password }, true); capture("email_change_requested"); return j }
