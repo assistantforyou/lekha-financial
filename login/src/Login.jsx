@@ -1,5 +1,5 @@
 import { ReleasePolicies } from "../../app/src/components/ReleasePolicies"
-import LangPrompt from "../../app/src/components/LangPrompt"
+import { GoogleButton } from "../../app/src/components/GoogleButton"
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -24,16 +24,24 @@ function nextUrl() {
 }
 
 async function post(path, body) {
-  const r = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body || {}),
-  })
-  const j = await r.json().catch(() => ({}))
-  return { ok: r.ok, status: r.status, j }
+  try {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    })
+    const j = await r.json().catch(() => ({}))
+    return { ok: r.ok, status: r.status, j }
+  } catch (e) {
+    return { ok: false, status: 0, j: {} }
+  }
 }
+const failure = (r, action) => ({ key: S().errorKey(r.status, r.j?.code, action), kind: "err" })
 
 export default function Login() {
+  // the visitor's language, without asking (public/pt-signin.js)
+  const [lang] = React.useState(() => S().lang())
+  const t = (key, ...args) => S().t(key, lang, ...args)
   const [mode, setMode] = React.useState(() => {
     try {
       const q = new URLSearchParams(location.search)
@@ -41,11 +49,13 @@ export default function Login() {
     } catch (e) { return "login" }
   })
   const [busy, setBusy] = React.useState(false)
-  const [msg, setMsg] = React.useState({ text: "", kind: "" })
+  const [msg, setMsg] = React.useState(null)   // {key, kind}
   const [email, setEmail] = React.useState(() => S().pending()?.email || "")
   const [password, setPassword] = React.useState("")
-  const [repeat, setRepeat] = React.useState("")
+  const [show, setShow] = React.useState(false)
   const first = React.useRef(null)
+  const setup = mode === "setup", waiting = mode === "confirm"
+  const title = t(waiting ? "check" : setup ? "create" : "signin")
 
   React.useEffect(() => {
     let alive = true
@@ -63,6 +73,8 @@ export default function Login() {
   }, [])
 
   React.useEffect(() => {
+    document.documentElement.lang = lang
+    document.title = `${title} · Lekha Financials`
     first.current?.focus()
   }, [mode])
 
@@ -79,16 +91,12 @@ export default function Login() {
   function tryLogin() {
     if (signingIn.current) return signingIn.current
     const attempt = async () => {
-      try {
-        const r = await post("/api/auth/login", { email: email.trim(), password })
-        if (!r.ok || !r.j.session) return { ok: false, error: r.j?.error }
-        const back = nextUrl()
-        S().enter(r.j.session)
-        location.replace(back)
-        return { ok: true }
-      } catch {
-        return { ok: false, error: "Could not reach the server." }
-      }
+      const r = await post("/api/auth/login", { email: email.trim(), password })
+      if (!r.ok || !r.j.session) return { ok: false, r }
+      const back = nextUrl()
+      S().enter(r.j.session)
+      location.replace(back)
+      return { ok: true }
     }
     return (signingIn.current = attempt().finally(() => { signingIn.current = null }))
   }
@@ -97,222 +105,127 @@ export default function Login() {
     return S().waitFor(async () => (await tryLogin()).ok)
   }, [mode])
 
-  async function signIn(ev) {
-    ev.preventDefault()
+  async function signIn(notYet) {
     if (busy) return
     setBusy(true)
-    setMsg({ text: "", kind: "" })
-    const r = await tryLogin()
-    if (!r.ok) {
-      setMsg({ text: r.error || "Wrong email or password.", kind: "err" })
+    setMsg(null)
+    const res = await tryLogin()
+    if (!res.ok) {
+      setMsg(notYet && res.r.status === 400 ? { key: "notYet", kind: "err" } : failure(res.r, "login"))
       setBusy(false)
     }
   }
 
-  async function create(ev) {
-    ev.preventDefault()
+  async function create() {
     if (busy) return
-    if (password !== repeat) {
-      setMsg({ text: "Passwords do not match.", kind: "err" })
+    setBusy(true)
+    setMsg(null)
+    const r = await post("/api/auth/signup", { email: email.trim(), password })
+    if (!r.ok) {
+      setMsg(failure(r, "signup"))
+      setBusy(false)
       return
     }
-    setBusy(true)
-    setMsg({ text: "", kind: "" })
     try {
-      const r = await post("/api/auth/signup", {
-        email: email.trim(),
-        password,
-      })
-      if (!r.ok) {
-        setMsg({ text: r.j?.error || "Could not create the account.", kind: "err" })
-        return
-      }
-      try {
-        // the signup is tied to the ad it came from (first-touch tags kept by the app) and to the tour button when that is where it started
-        let extra = {}
-        try { const a = JSON.parse(localStorage.getItem("ptpub.v1.attr") || "null") || {}; for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]) if (a[k]) extra[k] = a[k] } catch {}
-        if (new URLSearchParams(location.search).get("from") === "tour") extra.signup_from = "tour"
-        window.ptTrack && window.ptTrack("CompleteRegistration", { status: true, content_name: "Free", value: 0, currency: "THB", ...extra }, "reg")
-      } catch {}
-      if (r.j.session) {
-        const back = nextUrl()
-        S().enter(r.j.session)
-        location.replace(back)
-      } else {
-        // the link, opened in this browser, signs in and returns here; the password stays in memory for the wait
-        S().remember(email, nextUrl())
-        setMode("confirm")
-      }
-    } catch {
-      setMsg({ text: "Could not reach the server.", kind: "err" })
-    } finally {
-      setBusy(false)
+      // the signup is tied to the ad it came from (first-touch tags kept by the app) and to the tour button when that is where it started
+      let extra = {}
+      try { const a = JSON.parse(localStorage.getItem("ptpub.v1.attr") || "null") || {}; for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]) if (a[k]) extra[k] = a[k] } catch {}
+      if (new URLSearchParams(location.search).get("from") === "tour") extra.signup_from = "tour"
+      window.ptTrack && window.ptTrack("CompleteRegistration", { status: true, content_name: "Free", value: 0, currency: "THB", ...extra }, "reg")
+    } catch {}
+    if (r.j.session) {
+      const back = nextUrl()
+      S().enter(r.j.session)
+      location.replace(back)
+      return
     }
+    // the link, opened in this browser, signs in and returns here; the password stays in memory for the wait
+    S().remember(email, nextUrl())
+    setMode("confirm")
+    setBusy(false)
   }
 
   async function resend() {
     if (busy) return
     setBusy(true)
-    setMsg({ text: "", kind: "" })
-    try {
-      const r = await post("/api/auth/signup", { email: email.trim(), password })
-      if (r.ok) S().remember(email)
-      setMsg(r.ok ? { text: "A new link is on its way.", kind: "ok" } : { text: r.j?.error || "Could not send the link.", kind: "err" })
-    } catch {
-      setMsg({ text: "Could not reach the server.", kind: "err" })
-    } finally {
-      setBusy(false)
-    }
+    setMsg(null)
+    const r = await post("/api/auth/signup", { email: email.trim(), password })
+    if (r.ok) S().remember(email)
+    setMsg(r.ok ? { key: "sent", kind: "ok" } : failure(r, "signup"))
+    setBusy(false)
   }
 
   async function recover() {
     if (!email.trim()) {
-      setMsg({ text: "Enter your email first.", kind: "err" })
+      setMsg({ key: "enterEmail", kind: "err" })
       return
     }
-    setMsg({ text: "", kind: "" })
-    try {
-      const r = await post("/api/auth/recover", { email: email.trim() })
-      if (r.ok) S().remember(email, new URLSearchParams(location.search).get("next") ? nextUrl() : undefined)
-      setMsg({
-        text: r.j?.message || "Check your email.",
-        kind: r.ok ? "ok" : "err",
-      })
-    } catch {
-      setMsg({ text: "Could not reach the server.", kind: "err" })
-    }
+    setMsg(null)
+    const r = await post("/api/auth/recover", { email: email.trim() })
+    if (r.ok) S().remember(email, new URLSearchParams(location.search).get("next") ? nextUrl() : undefined)
+    setMsg(r.ok ? { key: "resetSent", kind: "ok" } : failure(r, "recover"))
   }
 
-  const setup = mode === "setup", waiting = mode === "confirm"
+  const go = (next) => { setMsg(null); setPassword(""); setShow(false); setMode(next) }
+  const link = "h-auto px-0 text-[13px]"
+  const inbox = S().inbox(email)
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center px-6 py-16">
-      <div style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 50 }}><LangPrompt /></div>
+    <div translate="no" className="notranslate flex min-h-svh flex-col items-center justify-center px-6 py-16">
+      <select aria-label="Language" value={lang} onChange={(e) => S().setLang(e.target.value)} className="fixed top-3 right-3 h-9 rounded-md border border-input bg-background px-2 text-[13px]">
+        {S().LANGS.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+      </select>
       <img
         src="/login/lekha.png"
         alt="Lekha Financials"
         draggable={false}
-        className="mb-11 h-11 w-auto select-none"
+        className="mb-9 h-11 w-auto select-none"
       />
 
       <div className="w-full max-w-[288px]">
-        <h1 className="mb-8 text-center text-[15px] font-normal tracking-[0.01em] text-foreground">
-          {waiting ? "Check your email" : setup ? "Create account" : "Sign in"}
-        </h1>
+        <h1 className="mb-6 text-center text-[17px] font-normal tracking-[0.01em] text-foreground">{title}</h1>
 
-        {waiting && (
-          <div className="space-y-4 text-center" data-signin="confirm">
-            <p className="text-[14px] leading-relaxed">A confirmation link is on its way to <b className="break-all">{email.trim()}</b></p>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">Open it on this device and you are signed in. If you open it somewhere else, come back to this page. Nothing after a few minutes? Check your spam folder.</p>
-            <Button type="button" className="w-full" disabled={busy} onClick={async () => { setBusy(true); setMsg({ text: "", kind: "" }); const r = await tryLogin(); if (!r.ok) { setMsg({ text: r.error || "Not confirmed yet.", kind: "err" }); setBusy(false) } }}>I have confirmed, sign in</Button>
-            <div className="flex flex-col items-center gap-2">
-              <Button type="button" variant="link" disabled={busy} onClick={resend} className="h-auto px-0 text-[13px]">Send the link again</Button>
-              <Button type="button" variant="link" onClick={() => { setMsg({ text: "", kind: "" }); setPassword(""); setRepeat(""); setMode("setup") }} className="h-auto px-0 text-[13px]">Use a different email</Button>
-              <Button type="button" variant="link" onClick={recover} className="h-auto px-0 text-[13px]">Already had an account? Reset the password</Button>
+        {waiting ? (
+          <div className="space-y-5 text-center" data-signin="confirm">
+            <div className="space-y-1">
+              <p className="break-all text-[15px] font-semibold">{email.trim()}</p>
+              <p className="text-[14px] text-muted-foreground">{t("tap")}</p>
+            </div>
+            {inbox && <Button asChild className="h-11 w-full"><a href={inbox} target="_blank" rel="noopener noreferrer">{t("gmail")}</a></Button>}
+            <div className="flex flex-wrap justify-center gap-x-5 gap-y-2">
+              <Button type="button" variant="link" className={link} disabled={busy} onClick={() => signIn(true)}>{t("done")}</Button>
+              <Button type="button" variant="link" className={link} disabled={busy} onClick={resend}>{t("resend")}</Button>
+              <Button type="button" variant="link" className={link} onClick={() => go("setup")}>{t("change")}</Button>
+              <Button type="button" variant="link" className={link} onClick={recover}>{t("forgot")}</Button>
             </div>
           </div>
-        )}
-
-        {!waiting && <form onSubmit={setup ? create : signIn} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              ref={first}
-              id="email"
-              type="email"
-              name="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="password">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              name="password"
-              autoComplete={setup ? "new-password" : "current-password"}
-              minLength={8}
-              maxLength={72}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
-
-          {setup && (
-            <div className="space-y-1.5">
-              <Label htmlFor="repeat">Repeat password</Label>
-              <Input
-                id="repeat"
-                type="password"
-                name="repeat"
-                autoComplete="new-password"
-                minLength={8}
-                maxLength={72}
-                value={repeat}
-                onChange={(e) => setRepeat(e.target.value)}
-                required
-              />
+        ) : (
+          <>
+            <GoogleButton label={t("google")} or={t("or")} next={nextUrl} />
+            <form onSubmit={(e) => { e.preventDefault(); setup ? create() : signIn() }} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="email">{t("email")}</Label>
+                <Input ref={first} id="email" type="email" name="email" autoComplete="email" autoCapitalize="none" spellCheck={false} className="h-11" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="password">{t("password")}</Label>
+                <div className="relative">
+                  <Input id="password" type={show ? "text" : "password"} name="password" autoComplete={setup ? "new-password" : "current-password"} autoCapitalize="none" spellCheck={false} placeholder={setup ? t("rule") : undefined} minLength={8} maxLength={72} className="h-11 pr-16" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                  <button type="button" aria-pressed={show} onClick={() => setShow(!show)} className="absolute inset-y-0 right-0 px-3 text-[12.5px] text-muted-foreground">{t(show ? "hide" : "show")}</button>
+                </div>
+              </div>
+              <Button type="submit" className="h-11 w-full" disabled={busy}>{busy ? t("busy") : title}</Button>
+            </form>
+            {setup && <ReleasePolicies />}
+            <div className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-2">
+              <Button type="button" variant="link" className={link} onClick={() => go(setup ? "login" : "setup")}>{t(setup ? "signin" : "create")}</Button>
+              {!setup && <Button type="button" variant="link" className={link} onClick={recover}>{t("forgot")}</Button>}
             </div>
-          )}
-
-          <Button type="submit" className="mt-6 w-full" disabled={busy}>
-            {busy
-              ? setup
-                ? "Creating…"
-                : "Signing in…"
-              : setup
-                ? "Create account"
-                : "Sign in"}
-          </Button>
-        </form>}
-
-        {setup && <ReleasePolicies />}
-        {mode === "login" && (
-          <Button
-            type="button"
-            variant="link"
-            onClick={recover}
-            className="mx-auto mt-4 block h-auto px-0 text-[13px]"
-          >
-            Forgot password?
-          </Button>
+          </>
         )}
 
-        {!waiting && (
-          <Button
-            type="button"
-            variant="link"
-            onClick={() => {
-              setMsg({ text: "", kind: "" })
-              setPassword("")
-              setRepeat("")
-              setMode(setup ? "login" : "setup")
-            }}
-            className="mx-auto mt-2 block h-auto px-0 text-[13px]"
-          >
-            {setup ? "Sign in instead" : "Create an account"}
-          </Button>
-        )}
-
-        <p
-          aria-live="polite"
-          className={
-            "mt-4 min-h-[1rem] text-center text-[12.5px] leading-snug " +
-            (msg.kind === "err"
-              ? "text-destructive"
-              : msg.kind === "ok"
-                ? "text-muted-foreground"
-                : "text-transparent")
-          }
-        >
-          {msg.text || "·"}
+        <p aria-live="polite" className={"mt-4 min-h-[1rem] text-center text-[13.5px] leading-snug " + (msg?.kind === "err" ? "text-destructive" : "text-muted-foreground")}>
+          {msg ? t(msg.key) : ""}
         </p>
       </div>
     </div>

@@ -81,6 +81,8 @@ export default function App() {
   const gateLoading = !!feature && tier === null, gated = !!feature && tier !== null && !allows(tier, feature)
   /* Signed in somewhere else (the sign-in page, after a confirmation or password e-mail) with a plan still picked: back to it. The Plans page carries on. */
   useEffect(() => { const p = signedIn && !demo ? pendingPlan() : null; if (p) navigate(planPath(p)) }, [signedIn, demo])
+  /* A first Google sign-in finishes on the e-mail landing page, which runs no third-party script: count the new account here, once. */
+  useEffect(() => { try { const k = window.PT_SIGNIN.NEW_KEY; if (signedIn && sessionStorage.getItem(k)) { sessionStorage.removeItem(k); track("CompleteRegistration", { status: true, content_name: "Free", value: 0, currency: "THB" }, "reg") } } catch (e) {} }, [signedIn])
   /* Account identity and plan for PostHog. The id is the Supabase user id; no e-mail or name leaves the browser. */
   useEffect(() => { if (sess && sess.user_id) identify(sess.user_id, { plan: me && me.tier ? me.tier : undefined, admin: !!(me && me.is_admin), surface: "app" }) }, [sess && sess.user_id, me && me.tier, me && me.is_admin])
   useEffect(() => { if (gated) capture("paywall_viewed", { screen: route.key, feature, plan: tier }) }, [gated, route.key, feature, tier])

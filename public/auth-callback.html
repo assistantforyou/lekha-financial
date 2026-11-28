@@ -23,10 +23,14 @@
   .btn.ghost{color:var(--fg);background:transparent;border:1px solid var(--line);margin-top:10px}
   .msg{min-height:20px;margin:0 0 12px;font-size:14px}
   .msg.bad{color:var(--bad)}
+  .field{position:relative;display:block}
+  .field input{padding-right:84px}
+  .peek{position:absolute;right:0;bottom:0;top:4px;padding:0 12px;font:inherit;font-size:13px;color:var(--muted);background:transparent;border:0;cursor:pointer}
+  .who{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<main id="card" aria-live="polite"><p class="brand">LEKHA Financials</p><p>One moment…</p></main>
+<main id="card" aria-live="polite"><p class="brand">LEKHA Financials</p></main>
 <script src="/pt-signin.js"></script>
 <script>
 (function () {
@@ -36,75 +40,80 @@
   var q = new URLSearchParams(location.search);
   var type = h.get("type") || q.get("type") || "";
   var token = h.get("access_token") || "";
+  var code = q.get("code") || "";
   var failure = h.get("error_description") || h.get("error") || q.get("error_description") || q.get("error") || "";
   // keep the one-time token out of the address bar and the browser history
   try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  if (!S) { location.replace("/login.html"); return; }
 
+  // the visitor's language, without asking
+  var lang = S.lang();
+  document.documentElement.lang = lang;
+  function t(key, value) { return S.t(key, lang, value); }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function show(title, text, extra) {
-    card.innerHTML = "<p class='brand'>LEKHA Financials</p><h1>" + esc(title) + "</h1>" + (text ? "<p>" + esc(text) + "</p>" : "") + (extra || "");
+    document.title = (title ? title + " · " : "") + "LEKHA Financials";
+    card.innerHTML = "<p class='brand'>LEKHA Financials</p>" + (title ? "<h1>" + esc(title) + "</h1>" : "") + (text ? "<p class='who'>" + esc(text) + "</p>" : "") + (extra || "");
   }
-  var toLogin = "<a class='btn' href='/login.html'>Go to sign in</a>";
+  function button(href, label) { return "<a class='btn' href='" + href + "'>" + esc(label) + "</a>"; }
+  var toLogin = button("/login.html", t("signin"));
   function leave(next) { location.replace(next || "/"); }
   /* what happened to the sign-in (public/pt-signin.js): straight in, one click with the address shown, or by hand */
-  function arrive(r, title) {
-    if (r.step === "enter") { show(title, "Signing you in…"); leave(r.next); return; }
+  function arrive(r) {
+    if (r.step === "enter") { show(t("signingIn")); leave(r.next); return; }
     if (r.step === "ask") {
-      show(title, r.other ? "This browser is signed in as " + r.other + ". Switch to " + r.email + "?" : "Continue to your account.",
-        "<button class='btn' id='enter' type='button'>Continue as " + esc(r.email) + "</button>" +
-        (r.other ? "<a class='btn ghost' href='/'>Stay signed in as before</a>" : "<a class='btn ghost' href='/login.html'>Use a different account</a>"));
+      show("", r.other ? t("signedAs", r.other) : "",
+        "<button class='btn' id='enter' type='button'>" + esc(t("continueAs", r.email)) + "</button>" +
+        "<a class='btn ghost' href='" + (r.other ? "/'>" + esc(t("stay")) : "/login.html'>" + esc(t("notYou"))) + "</a>");
       document.getElementById("enter").addEventListener("click", function () { if (S.enter(r.session)) leave(r.next); else leave("/login.html"); });
       return;
     }
-    show(title, "Your account is ready. Sign in to continue.", toLogin);
+    show(t("signin"), "", toLogin);
   }
 
   if (failure) {
+    if (S.startedSSO()) { show(t("notFinished"), "", toLogin); return; }
     // already signed in here (the link was opened a second time): nothing is wrong
-    if (S && S.session()) { show("You are signed in", "That link had already been used.", "<a class='btn' href='/'>Continue</a>"); return; }
-    show("This link is no longer valid", "It has expired or has already been used. If your email is already confirmed, just sign in.", toLogin);
+    if (S.session()) { show(t("youIn"), "", button("/", t("next"))); return; }
+    show(t("expired"), "", toLogin);
     return;
   }
   // secure email change: the first of the two links returns only a notice; say so instead of silently leaving
   var notice = h.get("message") || q.get("message") || "";
-  if (!token && notice) {
-    show("One more step", /other email/i.test(notice) ? "The first address is confirmed. Open the link sent to your other address to finish changing your sign-in email." : notice, toLogin);
-    return;
-  }
+  if (!token && notice) { show(t("check"), /other email/i.test(notice) ? t("otherLink") : notice, toLogin); return; }
+  // back from Google
+  if (!token && code) { show(t("signingIn")); S.finishSSO(code).then(function (r) { if (r.step === "enter") arrive(r); else show(t("notFinished"), "", toLogin); }); return; }
   if (!token) { location.replace("/"); return; }
 
   if (type === "recovery") {
-    card.innerHTML = "<p class='brand'>LEKHA Financials</p><h1>Choose a new password</h1><p id='who'>Use 8 to 72 characters.</p>" +
-      "<form id='f' novalidate><label>New password<input id='p1' type='password' autocomplete='new-password' minlength='8' maxlength='72' required></label>" +
-      "<label>Repeat it<input id='p2' type='password' autocomplete='new-password' minlength='8' maxlength='72' required></label>" +
-      "<div class='msg' id='m' role='status'></div><button class='btn' id='go' type='submit'>Save new password</button></form>";
-    var f = document.getElementById("f"), m = document.getElementById("m"), go = document.getElementById("go");
-    document.getElementById("p1").focus();
+    card.innerHTML = "<p class='brand'>LEKHA Financials</p><h1>" + esc(t("newPassword")) + "</h1><p class='who' id='who'></p>" +
+      "<form id='f' novalidate><label>" + esc(t("rule")) + "<span class='field'><input id='p1' type='password' autocomplete='new-password' autocapitalize='none' minlength='8' maxlength='72' required>" +
+      "<button class='peek' id='peek' type='button' aria-pressed='false'>" + esc(t("show")) + "</button></span></label>" +
+      "<div class='msg' id='m' role='status'></div><button class='btn' id='save' type='submit'>" + esc(t("save")) + "</button></form>";
+    var form = document.getElementById("f"), msg = document.getElementById("m"), save = document.getElementById("save"), input = document.getElementById("p1"), peek = document.getElementById("peek");
+    input.focus();
+    peek.addEventListener("click", function () { var on = input.type === "password"; input.type = on ? "text" : "password"; peek.textContent = t(on ? "hide" : "show"); peek.setAttribute("aria-pressed", String(on)); });
     // say whose password this is before it is changed
     fetch("/api/auth/me", { headers: { Authorization: "Bearer " + token } }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { var w = document.getElementById("who"); if (w && j && j.email) w.textContent = "For " + j.email + ". Use 8 to 72 characters."; }).catch(function () {});
-    f.addEventListener("submit", function (ev) {
+      .then(function (j) { var w = document.getElementById("who"); if (w && j && j.email) w.textContent = j.email; }).catch(function () {});
+    var say = function (key, bad) { msg.className = bad ? "msg bad" : "msg"; msg.textContent = t(key); };
+    form.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      var a = document.getElementById("p1").value, b = document.getElementById("p2").value;
-      m.className = "msg";
-      if (a.length < 8 || a.length > 72) { m.className = "msg bad"; m.textContent = "Passwords are 8 to 72 characters."; return; }
-      if (a !== b) { m.className = "msg bad"; m.textContent = "The two passwords do not match."; return; }
-      go.disabled = true; m.textContent = "Saving…";
-      fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ password: a }) })
-        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); })
+      var password = input.value;
+      if (password.length < 8 || password.length > 72) { say("rule", true); return; }
+      save.disabled = true; say("busy");
+      fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ password: password }) })
         .then(function (r) {
-          if (r.ok) { if (!S) { show("Password updated", "You can now sign in with your new password.", toLogin); return; } show("Password updated", "Signing you in…"); S.afterReset(token, a).then(function (x) { arrive(x, "Password updated"); }); return; }
-          go.disabled = false; m.className = "msg bad";
-          m.textContent = (r.j && r.j.error) || "The password could not be changed. The link may have expired; request a new one.";
+          if (r.ok) { show(t("signingIn")); S.afterReset(token, password).then(arrive); return; }
+          save.disabled = false; say(r.status === 401 || r.status === 400 ? "failed" : S.errorKey(r.status), true);
         })
-        .catch(function () { go.disabled = false; m.className = "msg bad"; m.textContent = "The server could not be reached. Please try again."; });
+        .catch(function () { save.disabled = false; say("offline", true); });
     });
     return;
   }
-  if (type === "email_change") { show("Email address updated", "Sign in with your new email address.", toLogin); return; }
-  if (!S) { show("Email confirmed", "Your account is ready. Sign in to continue.", toLogin); return; }
-  show("Email confirmed", "Signing you in…");
-  S.finish(h).then(function (r) { arrive(r, "Email confirmed"); }, function () { show("Email confirmed", "Sign in to continue.", toLogin); });
+  if (type === "email_change") { show(t("emailChanged"), "", toLogin); return; }
+  show(t("signingIn"));
+  S.finish(h).then(arrive, function () { show(t("signin"), "", toLogin); });
 })();
 </script>
 </body>

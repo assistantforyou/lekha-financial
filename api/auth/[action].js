@@ -1,4 +1,4 @@
-// POST /api/auth/signup|login|refresh|logout|password|email|delete|recover|prefs, GET /api/auth/me
+// POST /api/auth/signup|login|exchange|refresh|logout|password|email|delete|recover|prefs, GET /api/auth/me|providers|oauth
 // Session tokens are returned to the browser (stored in localStorage there); passwords are never stored or logged here.
 const { gotrue, admin, userFrom, profile, updateProfile, publicProfile, bearer, callbackUrl, withRedirect } = require("../_auth");
 const { rateHit, sb } = require("../_lib");
@@ -26,6 +26,18 @@ function tooMany(res, body) {
   return res.status(429).json({ error: "Too many attempts. Wait a few minutes." });
 }
 
+// Social sign-in providers switched on in the Supabase project, remembered for a minute: the button follows the setting.
+const PROVIDERS = ["google"];
+let seen = null;
+async function providers() {
+  if (seen && Date.now() - seen.at < 60e3) return seen.on;
+  const r = await gotrue("settings").catch(() => null);
+  const j = r && r.ok ? await r.json().catch(() => null) : null;
+  const on = Object.fromEntries(PROVIDERS.map((p) => [p, !!(j && j.external && j.external[p])]));
+  if (j) seen = { at: Date.now(), on };
+  return on;
+}
+
 const audit = require("../_audit");
 const handle = async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -49,10 +61,21 @@ const handle = async (req, res) => {
     if (!r.ok) return res.status(503).json({ error: "Could not check the account store." });
     return res.status(200).json({ needed: !(j.users && j.users.length), owner_list: !!String(process.env.ADMIN_EMAILS || "").trim() });
   }
+  if (action === "providers" && req.method === "GET") return res.status(200).json(await providers());
+  // Off to Google through Supabase. PKCE: the browser sends only the hash of its secret and presents the secret later.
+  if (action === "oauth" && req.method === "GET") {
+    const provider = String(req.query.provider || ""), challenge = String(req.query.challenge || ""), back = callbackUrl(req);
+    if (!PROVIDERS.includes(provider) || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return res.status(400).json({ error: "That sign-in request is not valid." });
+    if (!back) return res.status(503).json({ error: "The sign-in return address is not configured." });
+    const q = new URLSearchParams({ provider, redirect_to: back, code_challenge: challenge, code_challenge_method: "s256" });
+    res.setHeader("Location", `${process.env.SUPABASE_URL}/auth/v1/authorize?${q}`);
+    res.statusCode = 302;
+    return res.end();
+  }
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
 
   // brute-force guard: 20 auth attempts per client per 10 minutes
-  if (["signup", "login", "recover", "password", "email", "delete"].includes(action) && !(await rateHit(`rl/auth/${clientId(req)}/${Math.floor(Date.now() / 6e5)}`, 20))) return res.status(429).json({ error: "Too many attempts. Wait a few minutes." });
+  if (["signup", "login", "recover", "password", "email", "delete", "exchange"].includes(action) && !(await rateHit(`rl/auth/${clientId(req)}/${Math.floor(Date.now() / 6e5)}`, 20))) return res.status(429).json({ error: "Too many attempts. Wait a few minutes." });
 
   if (action === "signup" || action === "login") {
     const email = String(b.email || "").trim().toLowerCase(), password = String(b.password || "");
@@ -71,6 +94,16 @@ const handle = async (req, res) => {
       return res.status(200).json({ confirm: true, message: "If this email can be used, a confirmation link is on its way. Confirm it, then sign in." });
     }
     return res.status(200).json({ session: session(j) });
+  }
+  if (action === "exchange") {
+    const code = String(b.code || ""), verifier = String(b.verifier || "");
+    if (!code || code.length > 200 || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return res.status(400).json({ error: "That sign-in request is not valid." });
+    const r = await gotrue("token?grant_type=pkce", { method: "POST", body: JSON.stringify({ auth_code: code, code_verifier: verifier }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status >= 500 || r.status === 429) return res.status(503).json({ error: "Account service temporarily unavailable. Try again shortly." });
+    if (!r.ok || !j.access_token) return res.status(400).json({ error: "That sign-in did not finish. Try again." });
+    const made = Date.parse(j.user && j.user.created_at);
+    return res.status(200).json({ session: session(j), new_account: Date.now() - made < 120e3 });
   }
   if (action === "refresh") {
     const r = await gotrue("token?grant_type=refresh_token", { method: "POST", body: JSON.stringify({ refresh_token: String(b.refresh_token || "") }) });
@@ -137,3 +170,4 @@ const handle = async (req, res) => {
   return res.status(404).json({ error: "Unknown action." });
 };
 module.exports = (req, res) => audit.around("auth", String((req.query && req.query.action) || ""), req, res, () => handle(req, res));
+module.exports._resetProviders = () => { seen = null; }; // tests

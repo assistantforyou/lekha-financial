@@ -13,7 +13,7 @@ const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => {
 const jwt = (sub) => "h." + Buffer.from(JSON.stringify({ sub })).toString("base64url") + ".s";
 const T = 1_800_000_000_000, HOUR = 36e5, ORIGIN = "https://www.lekhafinancial.com";
 
-const load = () => { const ctx = { window: {}, URL, URLSearchParams, atob, JSON }; vm.runInNewContext(fs.readFileSync(path.join(root, "public", "pt-signin.js"), "utf8"), ctx); return ctx.window.PT_SIGNIN; };
+const load = () => { const ctx = { window: {}, URL, URLSearchParams, atob, btoa, JSON }; vm.runInNewContext(fs.readFileSync(path.join(root, "public", "pt-signin.js"), "utf8"), ctx); return ctx.window.PT_SIGNIN; };
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
 /* a server that knows one token and one password */
 const server = (email, { token, password } = {}) => { const calls = []; const f = async (url, o = {}) => {
@@ -121,6 +121,70 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   assert.ok(S.MAX_TRIES <= 8);
   e = env(); tries = 0; const stop = S.waitFor(async () => { tries++; return false; }, e); stop(); await e.advance(600e3); await e.fire("focus"); assert.strictEqual(tries, 0);
 
+  // short copy in every language the app ships
+  const I = require("../public/v2/pt-i18n.js"), codes = I.LANGS.map((l) => l.code);
+  assert.deepStrictEqual(Array.from(S.LANGS, (l) => l[0]), codes, "same languages as the app");
+  const slots = (v) => (v.match(/\{\d\}/g) || []).join();
+  for (const key of Object.keys(S.COPY)) {
+    const row = S.COPY[key]; assert.strictEqual(row.length, codes.length, key);
+    row.forEach((v, i) => { assert.ok(typeof v === "string" && v.trim(), `${codes[i]}.${key}`); assert.strictEqual(slots(v), slots(row[0]), `${codes[i]}.${key} placeholders`);
+      assert.ok(!/!|[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(v), `${codes[i]}.${key}: house style`); });
+    assert.ok(row[0].length <= 40, `${key}: keep it short (${row[0].length})`);
+  }
+  // which language: what the visitor chose, else English if they declined the switch, else what their browser asks for
+  const { matchLang } = await import(require("url").pathToFileURL(path.join(root, "app", "src", "lib", "langdetect.js")).href);
+  for (const tag of ["th-TH", "zh", "zh-CN", "zh-TW", "zh-HK", "zh-Hant", "zh_tw", "ja-JP", "es-419", "fr-CA", "en-GB", "de-DE", "", "*"]) assert.strictEqual(S.matchLang(tag), matchLang(tag), "same rule as the app: " + tag);
+  const prefs = (o) => { const b = box(); for (const [k, v] of Object.entries(o)) b.setItem(k, JSON.stringify(v)); return b; };
+  assert.strictEqual(S.lang(box(), ["th-TH", "en"]), "th");
+  assert.strictEqual(S.lang(box(), ["en-US", "th"]), "en");
+  assert.strictEqual(S.lang(box(), ["de-DE"]), "en"); assert.strictEqual(S.lang(box(), []), "en"); assert.strictEqual(S.lang(broken, ["ja"]), "ja");
+  assert.strictEqual(S.lang(prefs({ "ptpub.v1.prefs": { lang: "en" } }), ["th"]), "en", "an explicit choice wins");
+  assert.strictEqual(S.lang(prefs({ "ptpub.v1.prefs": { lang: "ko" } }), ["th"]), "ko");
+  assert.strictEqual(S.lang(prefs({ "ptpub.v1.app.langprompt": { a: "dismissed" } }), ["th"]), "en");
+  assert.strictEqual(S.t("continueAs", "th", "a@b.co"), S.COPY.continueAs[1].replace("{0}", "a@b.co"));
+  assert.strictEqual(S.t("signin", "xx"), "Sign in");
+  // server answers become short messages in the visitor's language
+  assert.strictEqual(S.errorKey(429, "email_limit"), "noMail"); assert.strictEqual(S.errorKey(429), "tooMany"); assert.strictEqual(S.errorKey(400, undefined, "login"), "wrong"); assert.strictEqual(S.errorKey(503), "failed"); assert.strictEqual(S.errorKey(0), "offline");
+  assert.strictEqual(S.inbox("a@gmail.com"), "https://mail.google.com/"); assert.strictEqual(S.inbox(" A@GoogleMail.com "), "https://mail.google.com/"); assert.strictEqual(S.inbox("a@gmail.com.evil.com"), ""); assert.strictEqual(S.inbox("a@hotmail.com"), "");
+
+  // Google refuses sign-in inside apps' built-in browsers: no button there
+  const ANDROID = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36";
+  const IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+  for (const ua of [ANDROID, IOS, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36", IOS.replace("Version/18.0", "CriOS/158.0")]) assert.strictEqual(S.embedded(ua), false, ua);
+  for (const ua of [ANDROID.replace("Android 10; K", "Android 16; X; wv"), ANDROID + " [FB_IAB/FB4A;FBAV/500.0]", IOS.replace(" Safari/604.1", "") + " [FBAN/FBIOS]", ANDROID + " Instagram 300.0", IOS.replace(" Safari/604.1", " Safari Line/14.0.0"), IOS.replace("Version/18.0 ", "").replace(" Safari/604.1", "")]) assert.strictEqual(S.embedded(ua), true, ua);
+
+  // Google sign-in: only the browser that started it can finish it (the code is useless without this browser's secret)
+  const nodeCrypto = require("crypto");
+  s = box(); let sent = "";
+  await S.startSSO("google", "/?demo=1#/research/company/AAPL", { store: s, now: T, crypto: nodeCrypto.webcrypto, encoder: new TextEncoder(), go: (u) => { sent = u; } });
+  const url = new URL(sent, ORIGIN), kept = JSON.parse(s.getItem(S.SSO_KEY));
+  assert.strictEqual(url.pathname, "/api/auth/oauth"); assert.strictEqual(url.searchParams.get("provider"), "google");
+  assert.strictEqual(url.searchParams.get("challenge"), nodeCrypto.createHash("sha256").update(kept.v).digest("base64url"));
+  assert.ok(kept.v.length >= 43 && !sent.includes(kept.v), "the secret stays here");
+  const exchange = (ok, created) => async (u, o) => { assert.strictEqual(u, "/api/auth/exchange"); const b = JSON.parse(o.body); assert.deepStrictEqual([b.code, b.verifier], ["abc", kept.v]); return ok ? reply(200, { session: { access_token: "g", refresh_token: "r", email: "g@gmail.com" }, new_account: created }) : reply(400, {}); };
+  let marks = box();
+  r = await S.finishSSO("abc", { store: s, tab: marks, now: T + 60e3, fetch: exchange(true, true) });
+  assert.strictEqual(r.step, "enter"); assert.strictEqual(r.next, "/#/research/company/AAPL"); assert.strictEqual(JSON.parse(s.getItem(S.SESSION_KEY)).access_token, "g");
+  assert.strictEqual(marks.getItem(S.NEW_KEY), "google", "a new account is counted once by the app"); assert.strictEqual(s.getItem(S.SSO_KEY), null);
+  r = await S.finishSSO("abc", { store: box(), now: T, fetch: async () => { throw new Error("must not be called"); } });
+  assert.strictEqual(r.step, "manual", "a code from somewhere else is ignored");
+  s = box(); s.setItem(S.SSO_KEY, JSON.stringify(kept)); r = await S.finishSSO("abc", { store: s, now: T + 11 * 60e3, fetch: exchange(true) }); assert.strictEqual(r.step, "manual", "expired");
+  s = box(); s.setItem(S.SSO_KEY, JSON.stringify(kept)); marks = box(); r = await S.finishSSO("abc", { store: s, tab: marks, now: T, fetch: exchange(false) }); assert.strictEqual(r.step, "manual"); assert.strictEqual(marks.size(), 0);
+
+  // every message a screen or the logic can ask for exists (a missing one would show its key to the visitor)
+  const used = new Set();
+  for (const f of ["login/src/Login.jsx", "app/src/components/PlanSignup.jsx", "public/auth-callback.html", "public/pt-signin.js"]) {
+    const text = fs.readFileSync(path.join(root, f), "utf8");
+    for (const m of text.matchAll(/\b(?:t|say)\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)) for (const k of m[1].matchAll(/(?<![=!]== )"([a-zA-Z]+)"/g)) used.add(k[1]);
+    for (const m of text.matchAll(/\bkey: ([^,}]*?"[a-zA-Z]+"[^,}]*)[,}]/g)) for (const k of m[1].matchAll(/(?<![=!]== )"([a-zA-Z]+)"/g)) used.add(k[1]);
+    for (const m of text.matchAll(/return [^;\n]*? \? "([a-zA-Z]+)" : "([a-zA-Z]+)";/g)) if (f.endsWith("pt-signin.js")) { used.add(m[1]); used.add(m[2]); }
+  }
+  for (const [status, code, action] of [[429, "email_limit"], [429], [400, undefined, "login"], [0], [500]]) used.add(S.errorKey(status, code, action));
+  const notCopy = new Set(["login", "signup", "recover", "confirm", "setup", "email_change"]);
+  const missing = [...used].filter((k) => !notCopy.has(k) && !S.COPY[k]);
+  assert.deepStrictEqual(missing, [], "messages without words: " + missing.join(", "));
+  assert.ok(used.size > 25, "the scan found the messages");
+
   // the pages are wired to it, and the page that receives sign-in tokens runs no third-party script
   const page = (f) => fs.readFileSync(path.join(root, f), "utf8");
   const callback = page("public/auth-callback.html");
@@ -130,6 +194,10 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   for (const f of ["login/login.html", "app/index.html"]) assert.match(page(f), /src="\/pt-signin\.js/, f);
   for (const f of ["login/src/Login.jsx", "app/src/components/PlanSignup.jsx"]) assert.match(page(f), /PT_SIGNIN\b[\s\S]*waitFor\(|waitFor\(/, f);
   assert.match(page("app/src/lib/account.js"), /PT_SIGNIN/);
+  assert.ok(!/Repeat password|type=.repeat|Repeat it/.test(page("login/src/Login.jsx") + callback), "one password field, with a show button");
+  for (const f of ["login/src/Login.jsx", "app/src/components/PlanSignup.jsx"]) { assert.match(page(f), /GoogleButton/, f); assert.match(page(f), /\bt\([^()]*"check"/, f + " is translated"); }
+  assert.ok(!/LangPrompt|pt-i18n/.test(page("login/src/Login.jsx") + page("login/login.html")), "the sign-in page follows the browser's language by itself");
+  assert.match(page("app/src/App.jsx"), /PT_SIGNIN\.NEW_KEY/);
 
   console.log("sign-in: ok");
 })().catch((e) => { console.error(e); process.exit(1); });
