@@ -78,10 +78,18 @@ export default function Login() {
     first.current?.focus()
   }, [mode])
 
+  // set while a new address waits for its confirmation: signing in then lands on the profile (a plan being bought comes first)
+  const awaited = React.useRef(null)
+  const destination = (fallback) => {
+    if (awaited.current != null) return S().confirmed(awaited.current)
+    // signing in by hand right after confirming (the link was opened in another app or on another device)
+    return S().pending()?.email === email.trim().toLowerCase() ? S().confirmed(fallback) : fallback
+  }
+
   // the confirmation link opened in another tab of this browser signs in there: follow it
   React.useEffect(() => {
     const back = nextUrl()
-    const f = (e) => { if (e.key === S().SESSION_KEY && S().session()) location.replace(back) }
+    const f = (e) => { if (e.key === S().SESSION_KEY && S().session()) location.replace(awaited.current != null ? S().confirmed(awaited.current) : back) }
     window.addEventListener("storage", f)
     return () => window.removeEventListener("storage", f)
   }, [])
@@ -93,7 +101,7 @@ export default function Login() {
     const attempt = async () => {
       const r = await post("/api/auth/login", { email: email.trim(), password })
       if (!r.ok || !r.j.session) return { ok: false, r }
-      const back = nextUrl()
+      const back = destination(nextUrl())
       S().enter(r.j.session)
       location.replace(back)
       return { ok: true }
@@ -140,7 +148,8 @@ export default function Login() {
       return
     }
     // the link, opened in this browser, signs in and returns here; the password stays in memory for the wait
-    S().remember(email, nextUrl())
+    awaited.current = nextUrl()
+    S().remember(email, awaited.current)
     setMode("confirm")
     setBusy(false)
   }
@@ -166,7 +175,7 @@ export default function Login() {
     setMsg(r.ok ? { key: "resetSent", kind: "ok" } : failure(r, "recover"))
   }
 
-  const go = (next) => { setMsg(null); setPassword(""); setShow(false); setMode(next) }
+  const go = (next) => { awaited.current = null; setMsg(null); setPassword(""); setShow(false); setMode(next) }
   const link = "h-auto px-0 text-[13px]"
   const inbox = S().inbox(email)
 

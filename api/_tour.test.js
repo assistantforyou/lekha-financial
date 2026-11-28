@@ -53,6 +53,9 @@ const load = (f) => import(pathToFileURL(path.join(__dirname, "..", "app", "src"
   S.writeStatus("in_progress");
   assert.strictEqual(S.autoStartOn("#/account/plans"), false, "an interrupted tour does not resume over Plans either");
   assert.strictEqual(S.autoStartOn("#/portfolio/overview"), true, "and resumes elsewhere");
+  const landed = { getItem: (k) => (k === "ptpub.v1.signin.landed" ? "1" : null) };
+  assert.strictEqual(S.autoStartOn("#/account/profile", landed), false, "someone who just confirmed their e-mail stays on their profile");
+  assert.strictEqual(S.autoStartOn("#/account/profile", { getItem: () => { throw new Error("denied"); } }), true);
   for (const status of ["completed", "skipped"]) { S.writeStatus(status); assert.strictEqual(S.autoStartOn("#/portfolio/overview"), false, `${status} stays finished`) }
   delete globalThis.localStorage;
   console.log("tour tests passed");

@@ -15,6 +15,9 @@
   var SSO_KEY = "ptpub.v1.signin.sso";        // {v, next, at}: the secret of a Google sign-in this browser started
   var NEW_KEY = "ptpub.v1.signin.registered"; // sessionStorage: a Google sign-in made a new account (the app counts it once)
   var SSO_TTL_MS = 10 * 60e3;
+  var PROFILE = "/#/account/profile";          // where a confirmed e-mail address lands
+  var LANDED_KEY = "ptpub.v1.signin.landed";   // sessionStorage: this tab just landed there (read by app/src/tour/store.js)
+  var PLAN_KEY = "ptpub.v1.app.planIntent";    // app/src/lib/planIntent.js
 
   /* ---- words: the sign-in screens follow the visitor's language without being asked ---- */
   var LANGS = [["en", "English"], ["th", "ไทย"], ["zh-Hans", "简体中文"], ["zh-Hant", "繁體中文"], ["ja", "日本語"], ["ko", "한국어"], ["es", "Español"], ["hi", "हिन्दी"], ["vi", "Tiếng Việt"], ["fr", "Français"]];
@@ -130,6 +133,17 @@
     } catch (e) { return "/"; }
   }
 
+  /* Someone whose address was just confirmed goes to their profile. The exception is a plan being bought, which carries
+     on to checkout. A "free" choice has nothing left to do, so it is dropped rather than pulling them back to Plans. */
+  function confirmed(next, store, tab) {
+    var to = safeNext(next);
+    if (/[?&]plan=(?:paid|premium)(?:&|$)/.test(to)) return to;
+    store = store || local();
+    var plan = get(store, PLAN_KEY); if (plan && plan.plan === "free") del(store, PLAN_KEY);
+    try { (tab || root.sessionStorage).setItem(LANDED_KEY, "1"); } catch (e) {}
+    return PROFILE;
+  }
+
   function forget(store) { del(store || local(), KEY); }
   function pending(store, now) {
     store = store || local(); now = now || Date.now();
@@ -180,11 +194,13 @@
 
   /* An opened sign-up link. -> {step:"enter", next} | {step:"ask", email, session, next, other} | {step:"manual", email} */
   async function finish(params, o) {
-    o = opts(o);
+    var tab = o && o.tab; o = opts(o);
     var rec = pending(o.store, o.now), manual = { step: "manual", email: rec ? rec.email : "" };
     var s = fromLink(params, o.now); if (!s) return manual;
     s.email = await whose(s.access_token, o.fetch); if (!s.email) return manual;
-    return decide(s, rec, o);
+    var r = decide(s, rec, o);
+    if (r.next !== undefined) r.next = confirmed(r.next, o.store, tab);
+    return r;
   }
   /* A new password was just saved with the reset link's token: sign in with it, under the same rule. */
   async function afterReset(token, password, o) {
@@ -262,7 +278,7 @@
     return stop;
   }
 
-  root.PT_SIGNIN = { SSO_KEY: SSO_KEY, NEW_KEY: NEW_KEY, LANGS: LANGS, COPY: COPY, matchLang: matchLang, lang: lang, t: t, setLang: setLang, errorKey: errorKey, inbox: inbox,
+  root.PT_SIGNIN = { PROFILE: PROFILE, LANDED_KEY: LANDED_KEY, confirmed: confirmed, SSO_KEY: SSO_KEY, NEW_KEY: NEW_KEY, LANGS: LANGS, COPY: COPY, matchLang: matchLang, lang: lang, t: t, setLang: setLang, errorKey: errorKey, inbox: inbox,
     embedded: embedded, startSSO: startSSO, startedSSO: startedSSO, finishSSO: finishSSO, KEY: KEY, SESSION_KEY: SESSION_KEY, TTL_MS: TTL_MS, MAX_TRIES: MAX_TRIES, safeNext: safeNext, remember: remember, pending: pending,
     forget: forget, session: session, enter: enter, finish: finish, afterReset: afterReset, restore: restore, waitFor: waitFor };
 })(typeof window !== "undefined" ? window : this);

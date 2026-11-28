@@ -24,7 +24,12 @@ export default function PlanSignup({ plan, onClose, onSignedIn }) {
   const [busy, setBusy] = useState(false), [done, setDone] = useState(false), [msg, setMsg] = useState(null)   // msg: {key, ok}
   const working = useRef(false)
   const go = (v) => { setMsg(null); setShow(false); setView(v) }
-  const signedIn = () => { setDone(true); setMsg(null); onSignedIn(email) }
+  const signedIn = () => {
+    setDone(true); setMsg(null)
+    // a free account that has just been confirmed has nothing left to do here: on to the profile
+    if (!paid && (view === "confirm" || expected)) { history.replaceState(null, "", S.confirmed(location.pathname + location.hash)); return setTimeout(() => location.reload(), 300) }
+    onSignedIn(email)
+  }
 
   /* one account call at a time; a refusal becomes a short message */
   const run = async (action, job) => {

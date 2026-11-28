@@ -38,6 +38,16 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   assert.strictEqual(S.safeNext("/?demo=1&utm_source=fb", ORIGIN), "/?utm_source=fb");
   assert.strictEqual(S.safeNext("/#demo", ORIGIN), "/");
 
+  // a confirmed address lands on the profile; only a plan being bought comes first
+  assert.strictEqual(S.PROFILE, "/#/account/profile");
+  for (const from of ["/", "/v3", "/#/research/company/AAPL", "/#/account/plans", undefined, "//evil.com"]) assert.strictEqual(S.confirmed(from, box(), box()), S.PROFILE, String(from));
+  for (const buying of ["/#/account/plans?plan=paid", "/#/account/plans?plan=premium"]) assert.strictEqual(S.confirmed(buying, box(), box()), buying);
+  { const b = box(), tab = box(); b.setItem("ptpub.v1.app.planIntent", JSON.stringify({ plan: "free", at: T }));
+    assert.strictEqual(S.confirmed("/#/account/plans?plan=free", b, tab), S.PROFILE); assert.strictEqual(b.getItem("ptpub.v1.app.planIntent"), null, "a free choice must not pull them back to Plans");
+    assert.strictEqual(tab.getItem(S.LANDED_KEY), "1", "the tour does not move them off the profile");
+    b.setItem("ptpub.v1.app.planIntent", JSON.stringify({ plan: "premium", at: T })); S.confirmed("/", b, box()); assert.ok(b.getItem("ptpub.v1.app.planIntent"), "a paid choice is kept"); }
+  assert.doesNotThrow(() => S.confirmed("/", broken, broken));
+
   // the sign-up this browser started
   let s = box();
   assert.strictEqual(S.pending(s, T), null);
@@ -56,14 +66,14 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   s = box(); S.remember("reader@example.com", "/#/research/company/AAPL", s, T);
   let f = server("reader@example.com", { token: jwt("u1") });
   let r = await S.finish(link(), { fetch: f, store: s, now: T + 60e3 });
-  assert.strictEqual(r.step, "enter"); assert.strictEqual(r.next, "/#/research/company/AAPL");
+  assert.strictEqual(r.step, "enter"); assert.strictEqual(r.next, S.PROFILE);
   let saved = JSON.parse(s.getItem(S.SESSION_KEY));
   assert.deepStrictEqual(saved, { user_id: "u1", access_token: jwt("u1"), refresh_token: "r1", expires_at: Math.floor((T + 60e3) / 1000) + 3600, email: "reader@example.com" });
   assert.strictEqual(S.pending(s, T + 60e3), null, "used once");
 
   // a browser that did not start it (mail app, another device, or somebody else's link): ask, showing the address
   s = box(); r = await S.finish(link(), { fetch: server("reader@example.com", { token: jwt("u1") }), store: s, now: T });
-  assert.strictEqual(r.step, "ask"); assert.strictEqual(r.email, "reader@example.com"); assert.strictEqual(r.next, "/"); assert.strictEqual(r.other, null);
+  assert.strictEqual(r.step, "ask"); assert.strictEqual(r.email, "reader@example.com"); assert.strictEqual(r.next, S.PROFILE); assert.strictEqual(r.other, null);
   assert.strictEqual(s.getItem(S.SESSION_KEY), null, "nothing stored until the person agrees");
   S.enter(r.session, s);
   assert.strictEqual(JSON.parse(s.getItem(S.SESSION_KEY)).email, "reader@example.com");
@@ -83,6 +93,9 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   r = await S.finish(link(), { fetch: async () => { throw new Error("offline"); }, store: s, now: T }); assert.strictEqual(r.step, "manual");
   r = await S.finish(new URLSearchParams(`access_token=${jwt("u1")}&type=signup`), { fetch: server("reader@example.com", { token: jwt("u1") }), store: s, now: T }); assert.strictEqual(r.step, "manual");
   assert.strictEqual(S.pending(s, T).email, "reader@example.com", "kept so the sign-in page can use it");
+
+  s = box(); S.remember("reader@example.com", "/#/account/plans?plan=premium", s, T);
+  r = await S.finish(link(), { fetch: server("reader@example.com", { token: jwt("u1") }), store: s, now: T }); assert.strictEqual(r.next, "/#/account/plans?plan=premium", "buying goes on to checkout");
 
   // after choosing a new password: signed in with it, under the same rule
   s = box(); S.remember("reader@example.com", undefined, s, T);
@@ -201,6 +214,7 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   for (const f of ["login/src/Login.jsx", "app/src/components/PlanSignup.jsx"]) { assert.match(page(f), /GoogleButton/, f); assert.match(page(f), /\bt\([^()]*"check"/, f + " is translated"); }
   assert.ok(!/LangPrompt|pt-i18n/.test(page("login/src/Login.jsx") + page("login/login.html")), "the sign-in page follows the browser's language by itself");
   assert.match(page("app/src/App.jsx"), /PT_SIGNIN\.NEW_KEY/);
+  for (const f of ["login/src/Login.jsx", "app/src/components/PlanSignup.jsx"]) assert.match(page(f), /\.confirmed\(/, f + " lands a confirmed account on the profile");
 
   console.log("sign-in: ok");
 })().catch((e) => { console.error(e); process.exit(1); });
