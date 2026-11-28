@@ -124,7 +124,9 @@
       if (u.origin !== base.origin || /^\/(?:login|auth-callback)(?:\.html)?$/.test(u.pathname)) return "/";
       var query = u.search;
       if (u.searchParams.has("demo")) { u.searchParams.delete("demo"); query = u.searchParams.toString(); query = query ? "?" + query : ""; }
-      return u.pathname + query + (/^#demo/.test(u.hash) ? "" : u.hash);
+      // parsing collapses dot segments ("/.//host" becomes "//host", another site): check what actually comes out
+      var out = u.pathname + query + (/^#demo/.test(u.hash) ? "" : u.hash);
+      return out.charAt(1) === "/" ? "/" : out;
     } catch (e) { return "/"; }
   }
 

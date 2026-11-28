@@ -31,6 +31,9 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   // where to go afterwards: this site only, never back into the demo or the sign-in pages
   for (const good of ["/", "/v3", "/#/account/plans?plan=premium", "/#/research/company/AAPL", "/?utm_source=fb#/portfolio/overview"]) assert.strictEqual(S.safeNext(good, ORIGIN), good, good);
   for (const bad of [null, "", "x", "//evil.com", "/\\evil.com", "\\/evil.com", "https://evil.com/", "javascript:alert(1)", "/\t/evil.com", "/\n/evil.com", "/login.html", "/login.html?next=%2F", "/auth-callback.html"]) assert.strictEqual(S.safeNext(bad, ORIGIN), "/", String(bad));
+  // dot segments collapse AFTER parsing, which can leave "//host": what comes out must stay on this site too
+  for (const bad of ["/.//evil.com", "/..//evil.com", "/%2e//evil.com", "/%2E%2E//evil.com", "/a/..//evil.com", "/./.%2e//evil.com/x?y=1#z", "/.//evil.com?demo=1"]) assert.strictEqual(S.safeNext(bad, ORIGIN), "/", bad);
+  for (const p of ["/", "/.//evil.com", "/a/../v3", "/x//y", "/?q=//evil.com", "/#//evil.com", "/%2F%2Fevil.com"]) assert.strictEqual(new URL(S.safeNext(p, ORIGIN), ORIGIN).origin, ORIGIN, "stays here: " + p);
   assert.strictEqual(S.safeNext("/?demo=1#/research/company/AAPL", ORIGIN), "/#/research/company/AAPL");
   assert.strictEqual(S.safeNext("/?demo=1&utm_source=fb", ORIGIN), "/?utm_source=fb");
   assert.strictEqual(S.safeNext("/#demo", ORIGIN), "/");
