@@ -36,6 +36,19 @@
       "schedule": "10 6 * * *"
     }
   ],
+  "redirects": [
+    {
+      "source": "/((?!api(?:/|$)).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "portfolio-terminal-pi-dusky.vercel.app"
+        }
+      ],
+      "destination": "https://www.lekhafinancial.com/$1",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/v2",
