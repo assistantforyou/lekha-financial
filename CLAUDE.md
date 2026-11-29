@@ -71,13 +71,13 @@ Free ฿0 / Paid ฿399 / Premium ฿599; the Demo is a preview, never a plan. T
 
 ## QR payment (PromptPay, 29 Nov 2026)
 Stripe offers PromptPay only for one-off payments (and hand-paid invoices), never for auto-renewing subscriptions, so the card checkout cannot show it. "Pay by QR for 30 days" opens a `mode: payment` Checkout (`method: "qr"`), and the webhook grants the plan only when the session is paid (`api/_pass.js`, tested by `api/_pass.test.js`).
-* A pass is marked by the Checkout session id (`cs_...`) in `pt_profiles.stripe_subscription_id`; no database change. It ends by itself through `period_end` (`tierOf`), with the usual one-day grace. Paying again adds 30 days; upgrading carries unused days over at their money value.
+* A pass is marked by the Checkout session id (`cs_...`) in `pt_profiles.stripe_subscription_id`; no database change. It ends exactly at `period_end` (`tierOf`); the one-day grace is for card renewals only. Applied session ids are kept as `pass/<id>` rows in `pt_av_cache` (never `pt_rate`, which is pruned), so a resent event adds nothing. Paying again adds 30 days; upgrading carries unused days over at their money value.
 * A card subscriber cannot buy a pass, and a running pass refuses a card checkout, so nobody pays twice. A pass paid while a card subscription is active is logged as `billing_pass_needs_refund` and must be refunded by hand. A refund does not remove access: edit the profile.
 * No renewal reminder exists. The webhook handles `checkout.session.async_payment_succeeded` as well as `completed`.
 
 ## Tickers without an exchange suffix (29 Nov 2026)
 A visitor typed `BBL` (Bangkok Bank, `BBL.BK`) and met a dead end. Rules, all locked by `api/_listings.test.js`:
-* `api/_data/set.json` is the built-in list of larger Thai stocks, used by server search and the instant browser search. Search always asks an external provider when a ticker-like query has no exact match.
+* `api/_data/set.json` is the built-in list of larger Thai stocks, used by server search and the instant browser search. Search asks Yahoo when a ticker-like query has no exact match; outside answers are cached in memory for a day, and failed price lookups never use a metered provider.
 * A failed price lookup carries `listing {suggest, redirect}` (`listingHint`). The company page redirects only when the SEC directory shows no US company under that ticker; otherwise it offers buttons. The AI tools get the same hint.
 * A daily series that ended more than 45 days ago is treated as no data (`api/_fin/listings.js`): Alpaca returns 2022 prices of a delisted security for `BBL`.
 

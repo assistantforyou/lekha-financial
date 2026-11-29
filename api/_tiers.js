@@ -43,13 +43,17 @@ const PRICING = {
   premium: { thb: 599, label: "599 THB/month" },
 };
 
+// A QR payment (api/_pass.js) is marked by its Checkout session id. It never renews.
+const isPass = (id) => String(id || "").startsWith("cs_");
+// Is the paid period current? The one-day grace waits for a card renewal's webhook; a pass ends exactly when it says.
+const periodCurrent = (p, now = Date.now()) => !!p.period_end && Date.parse(p.period_end) + (isPass(p.stripe_subscription_id) ? 0 : 864e5) > now;
+
 // Resolve the tier from a pt_profiles row. Server-authoritative: an inactive or
 // expired subscription is always free, whatever the stored plan says; admins get premium.
 function tierOf(p) {
   if (!p) return "demo";
   if (p.is_admin) return "premium";
-  const active = ["active", "trialing"].includes(p.sub_status)
-    && !!p.period_end && Date.parse(p.period_end) + 864e5 > Date.now();
+  const active = ["active", "trialing"].includes(p.sub_status) && periodCurrent(p);
   if (!active) return "free";
   // legacy subscribers keep plan "premium" from the old webhook; every mapped Paid price
   // (current and grandfathered) writes plan "paid". Unknown plans fall back to free.
@@ -93,4 +97,4 @@ const quota = (name, tier) => {
   return Number.isInteger(n) && n > 0 ? n : 0;
 };
 
-module.exports = { TIERS, PLANS, LIMITS, PRICING, FEATURES, ROUTES, tierOf, limitsOf, has, featureOfRoute, tierAllows, canUse, featuresOf, planFor, quota };
+module.exports = { TIERS, PLANS, LIMITS, PRICING, FEATURES, ROUTES, tierOf, limitsOf, has, featureOfRoute, tierAllows, canUse, featuresOf, planFor, quota, isPass, periodCurrent };

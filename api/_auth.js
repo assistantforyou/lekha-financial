@@ -1,8 +1,7 @@
 // Accounts: Supabase Auth (GoTrue) called server-side with the service-role key, so the browser needs no Supabase key.
 // Profiles (plan, Stripe ids, synced preferences) live in pt_profiles. Admins: env ADMIN_EMAILS (comma-separated).
 const { sb } = require("./_lib");
-const { TIERS, LIMITS, FEATURES, tierOf, featuresOf, planFor } = require("./_tiers");
-const { isPass } = require("./_pass");
+const { TIERS, LIMITS, FEATURES, tierOf, featuresOf, planFor, isPass, periodCurrent } = require("./_tiers");
 
 const gotrue = (path, opts = {}) => fetch(`${process.env.SUPABASE_URL}/auth/v1/${path}`, {
   ...opts,
@@ -50,8 +49,8 @@ async function profile(user) {
     p = ins.ok && (await ins.json())[0];
     if (!p) throw new Error("Account profile unavailable");
   }
-  // premium only while the paid period is current (1-day grace for renewal webhooks)
-  const premium = ["active", "trialing"].includes(p.sub_status) && !!p.period_end && Date.parse(p.period_end) + 864e5 > Date.now();
+  // premium only while the paid period is current (api/_tiers.js: 1-day grace for card renewals only)
+  const premium = ["active", "trialing"].includes(p.sub_status) && periodCurrent(p);
   return { ...p, premium, is_admin: !!user.confirmed && isAdmin(user.email) };
 }
 

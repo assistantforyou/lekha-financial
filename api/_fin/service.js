@@ -279,6 +279,11 @@ const CONCEPTS = [
   { id: "drawdown", term: "Drawdown", text: "Decline from a prior peak.", route: "portfolio/risk" }, { id: "sharpe", term: "Sharpe ratio", text: "Excess return per unit of volatility.", route: "simulation/main" }, { id: "rotation", term: "Sector rotation", text: "Money moving between sectors over the cycle.", route: "sector/rrg" },
   { id: "yield-curve", term: "Yield curve", text: "Treasury yields across maturities; inversion (10y minus 2y below zero) has preceded recessions.", route: "macro/dashboard" }, { id: "cpi", term: "CPI inflation", text: "Consumer price index year over year.", route: "macro/dashboard" }, { id: "beta", term: "Beta", text: "Sensitivity of a stock to market moves.", route: "analysis/deep" }, { id: "roic", term: "ROIC", text: "After-tax operating profit divided by invested capital.", route: "company" },
 ];
+// An outside symbol search. The answer, also an empty one, is kept for a day: the route is public and the paid
+// providers' quotas are small. Memory only, so arbitrary queries never grow the database.
+const outsideSearch = async (prov, q) => (await cacheFetch("search", `ext/${prov.name}/${q.toLowerCase()}`, () => prov.search(q), { shared: false })).value;
+const usable = (prov) => (!prov.configured || prov.configured()) && allowed(prov.name);
+
 async function search(query, { limit = 12 } = {}) {
   const q = String(query || "").trim(); if (q.length < 1) return { data: { query: q, results: [] }, meta: { source: "local" } };
   const ql = q.toLowerCase(), results = [], seen = new Set(), push = (r) => { const k = r.symbol + "|" + r.type; if (!seen.has(k)) { seen.add(k); results.push(r); } };
@@ -293,10 +298,12 @@ async function search(query, { limit = 12 } = {}) {
   for (const [t, n] of INDICES) if (t.toLowerCase().includes(ql) || n.toLowerCase().includes(ql)) push({ symbol: t, name: n, exchange: null, type: "index", source: "built-in list" });
   for (const [t, n] of CRYPTO) if (t.toLowerCase().startsWith(ql) || n.toLowerCase().includes(ql)) push({ symbol: t, name: n, exchange: "Crypto", type: "crypto", source: "built-in list" });
   L.matching(q).forEach(push);
-  // The external search is also asked when the query reads as a ticker and nothing carries it yet: a long list of US names
-  // that merely contain the letters must not hide the real listing.
   const tickerLike = /^[a-z0-9]{2,8}$/.test(ql), found = () => results.some((r) => L.baseOf(r.symbol).toLowerCase() === ql);
-  if (results.length < 6 || (tickerLike && !found())) for (const prov of [P.finnhub, P.fmp, P.yahoo]) { if ((prov.configured && !prov.configured()) || !allowed(prov.name)) continue; try { (await prov.search(q)).forEach(push); attempts.push({ provider: prov.name, status: "ok" }); if (!tickerLike || found()) break; } catch (e) { attempts.push({ provider: prov.name, status: "error" }); } }
+  const ask = async (prov) => { try { (await outsideSearch(prov, q)).forEach(push); attempts.push({ provider: prov.name, status: "ok" }); return true; } catch (e) { attempts.push({ provider: prov.name, status: "error" }); return false; } };
+  let askedYahoo = false;
+  if (results.length < 6) for (const prov of [P.finnhub, P.fmp, P.yahoo]) { if (!usable(prov)) continue; askedYahoo = prov === P.yahoo; if (await ask(prov)) break; }
+  // A long list of US names that merely contain the letters must not hide the real listing. Only the unmetered provider.
+  if (tickerLike && !found() && !askedYahoo && usable(P.yahoo)) await ask(P.yahoo);
   results.sort((a, b) => score(a) - score(b));
   const concepts = CONCEPTS.filter((c) => c.term.toLowerCase().includes(ql) || c.id.includes(ql)).slice(0, 3);
   const top = results[0];
@@ -310,11 +317,8 @@ async function search(query, { limit = 12 } = {}) {
 async function listingHint(symbol) {
   const s = clean(symbol); if (!L.isBare(s)) return null;
   let list = L.builtIn(s);
-  if (!list.length) for (const prov of [P.finnhub, P.fmp, P.yahoo]) {
-    if ((prov.configured && !prov.configured()) || !allowed(prov.name)) continue;
-    try { list = (await prov.search(s)).filter((r) => r.symbol !== s && L.baseOf(r.symbol) === s); } catch (e) { continue; }
-    if (list.length) break;
-  }
+  // anyone can make a lookup fail, so this asks the unmetered provider only
+  if (!list.length && usable(P.yahoo)) try { list = (await outsideSearch(P.yahoo, s)).filter((r) => r.symbol !== s && L.baseOf(r.symbol) === s); } catch (e) { /* no hint */ }
   if (!list.length) return null;
   list = [...list].sort((a, b) => /\.BK$/i.test(b.symbol) - /\.BK$/i.test(a.symbol)).slice(0, 4);
   let us = null;

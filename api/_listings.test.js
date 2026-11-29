@@ -37,6 +37,14 @@ yahoo.history = twelve.history = yahoo.quote = twelve.quote = none; alpaca.quote
   const z = (await svc.search("ZZQ")).data.results.map((x) => x.symbol);
   assert.ok(asked.includes("ZZQ"), "external search consulted"); assert.strictEqual(z[0], "ZZQ.BK");
 
+  // anonymous lookups must not drain a metered search quota, and an answer (also an empty one) is asked for once
+  const metered = []; finnhub.configured = () => true; finnhub.search = async (q) => { metered.push(q); return []; };
+  await svc.search("ZZQ"); await svc.listingHint("NOSUCH2"); await svc.listingHint("NOSUCH2");
+  assert.deepStrictEqual(metered, [], "a long US result list or a failed price lookup uses only the unmetered provider");
+  assert.strictEqual(asked.filter((q) => q === "NOSUCH2").length, 1); await svc.search("ZZQ"); assert.strictEqual(asked.filter((q) => q === "ZZQ").length, 1);
+  await svc.search("qqqqqq"); await svc.search("QQQQQQ"); assert.strictEqual(metered.length, 1, "the short-list search is cached too");
+  finnhub.configured = () => false;
+
   // history: bars that stopped long ago belong to a delisted security and are never served as this ticker's prices
   alpaca.history = async () => bars(1700, 1500);
   await assert.rejects(() => svc.getHistoricalPrices("BBL", { days: 1900 }), /no_provider_for_history/);

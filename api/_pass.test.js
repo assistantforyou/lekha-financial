@@ -7,13 +7,17 @@ const { Readable } = require("node:stream");
 Object.assign(process.env, { VERCEL_ENV: "preview", SITE_URL: "https://fixture.invalid", SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture",
   STRIPE_SECRET_KEY: "sk_test_fixture", STRIPE_WEBHOOK_SECRET: "whsec_fixture", STRIPE_PRICE_PAID: "price_paid", STRIPE_PRICE_PREMIUM: "price_premium" });
 const DAY = 864e5;
-let profile, marks, sent, listed = [], patchFails = false, sub = null;
+let profile, marks, sent, listed = [], patchFails = false, markFails = false, sub = null;
 global.fetch = async (url, o = {}) => {
   const u = new URL(url), path = u.pathname;
   if (u.hostname === "fixture.invalid") {
     if (path === "/auth/v1/user") return Response.json({ id: "a", email: "a@example.test", email_confirmed_at: "2026-01-01" });
-    if (path.endsWith("/pt_rate_hit")) { const k = JSON.parse(o.body).p_key; marks.add(k); return Response.json(true); }
-    if (path.endsWith("/pt_rate")) { const k = u.searchParams.get("key").slice(3); return Response.json(marks.has(k) ? [{ key: k }] : []); }
+    if (path.endsWith("/pt_rate_hit")) return Response.json(true);
+    assert.ok(!path.endsWith("/pt_rate"), "pt_rate rows are deleted after two days: never a record of payments");
+    if (path.endsWith("/pt_av_cache")) {
+      if (o.method === "POST") { if (markFails) return Response.json({}, { status: 500 }); assert.ok(o.headers.Prefer.includes("ignore-duplicates")); marks.add(JSON.parse(o.body).key); return new Response(null, { status: 201 }); }
+      const k = u.searchParams.get("key").slice(3); return Response.json(marks.has(k) ? [{ key: k }] : []);
+    }
     if (path.endsWith("/pt_profiles")) {
       if (o.method === "PATCH") {
         const was = u.searchParams.get("updated_at");
@@ -46,7 +50,7 @@ const event = async (type, object) => {
   await webhook(req, res); return res.code;
 };
 const session = (id, plan, over = {}) => ({ id, mode: "payment", payment_status: "paid", currency: "thb", amount_total: plan === "premium" ? 59900 : 39900, client_reference_id: "a", customer: "cus_a", metadata: { kind: "pass", plan, user_id: "a" }, ...over });
-const fresh = (extra = {}) => { profile = { user_id: "a", email: "a@example.test", plan: "free", updated_at: "2026-01-01T00:00:00+00:00", ...extra }; marks = new Set(); sent = null; listed = []; patchFails = false; checkout._resetPriceCache(); };
+const fresh = (extra = {}) => { profile = { user_id: "a", email: "a@example.test", plan: "free", updated_at: "2026-01-01T00:00:00+00:00", ...extra }; marks = new Set(); sent = null; listed = []; patchFails = false; markFails = false; checkout._resetPriceCache(); };
 const daysLeft = () => (Date.parse(profile.period_end) - Date.now()) / DAY;
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} !~ ${b}`);
 
@@ -105,6 +109,20 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} !~ ${b}`);
   // a failed write is retried by Stripe, and the retry grants it
   fresh(); patchFails = true; assert.equal(await event("checkout.session.completed", session("cs_10", "paid")), 500);
   patchFails = false; assert.equal(await event("checkout.session.completed", session("cs_10", "paid")), 200); assert.equal(tierOf(profile), "paid");
+
+  // a payment that cannot be recorded is retried until it is, and is never counted twice
+  fresh(); markFails = true;
+  assert.equal(await event("checkout.session.completed", session("cs_11", "paid")), 500); near(daysLeft(), 30);
+  assert.equal(await event("checkout.session.completed", session("cs_11", "paid")), 500, "still unrecorded: keep retrying"); near(daysLeft(), 30);
+  assert.equal(await event("checkout.session.completed", session("cs_12", "paid")), 500, "a later payment waits until the earlier one is on record"); near(daysLeft(), 30);
+  markFails = false;
+  assert.equal(await event("checkout.session.completed", session("cs_12", "paid")), 200); near(daysLeft(), 60);
+  assert.equal(await event("checkout.session.completed", session("cs_11", "paid")), 200); near(daysLeft(), 60);
+
+  // the one-day grace covers a late card renewal; a pass has none
+  const ago = (h) => new Date(Date.now() - h * 36e5).toISOString(), row = (id) => ({ plan: "paid", sub_status: "active", period_end: ago(1), stripe_subscription_id: id });
+  assert.equal(tierOf(row("sub_a")), "paid"); assert.equal(tierOf(row("cs_x")), "free");
+  fresh(row("cs_x")); assert.equal(publicProfile(profile).pass, false);
 
   // the browser: a picked plan remembers that it was to be paid by QR
   const P = await import("../app/src/lib/planIntent.js"), m = new Map(), store = { getItem: (k) => m.get(k) || null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
