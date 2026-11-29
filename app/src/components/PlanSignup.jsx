@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ReleasePolicies } from "@/components/ReleasePolicies"
 import { GoogleButton } from "@/components/GoogleButton"
@@ -69,43 +65,50 @@ export default function PlanSignup({ plan, onClose, onSignedIn }) {
   const title = t(view === "recover" ? "forgot" : view === "confirm" ? "check" : view === "login" ? "signin" : "create")
   const action = view === "recover" ? t("next") : title
   const inbox = S.inbox(email)
-  const link = "h-auto px-0 text-[13px] underline"
+  const row = (label, onClick, disabled) => (
+    <button type="button" className="si-row" disabled={disabled} onClick={onClick}><span className="si-grow">{label}</span><span className="si-chev" aria-hidden="true" /></button>)
+  const status = <p aria-live="polite" className={"si-msg" + (msg && !msg.ok ? " bad" : "")}>{msg ? t(msg.key) : ""}</p>
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !done) onClose() }}>
       {/* "shell": the dialog renders outside the app root, so it asks for the shell's scoped style reset (index.css) */}
-      <DialogContent className="shell notranslate max-w-sm" translate="no" lang={lang} data-plan-signup={plan} hideClose={done}>
-        <DialogHeader><DialogTitle className="pr-8 leading-snug">{title}</DialogTitle><DialogDescription>{name} · {PRICE[plan].replace(/\/(month|mo)$/, t("perMonth"))}</DialogDescription></DialogHeader>
+      <DialogContent className="shell si si-themed si-sheet notranslate max-w-[420px]" translate="no" lang={lang} data-plan-signup={plan} hideClose={done}
+        onOpenAutoFocus={(e) => { if (!matchMedia("(pointer: fine)").matches) { e.preventDefault(); e.currentTarget.focus() } }}>
+        <DialogHeader className="gap-1 text-left"><DialogTitle className="si-title pr-8">{title}</DialogTitle><DialogDescription className="si-sub">{name} · {PRICE[plan].replace(/\/(month|mo)$/, t("perMonth"))}</DialogDescription></DialogHeader>
         {view === "confirm" ? (
-          <div className="space-y-4 text-center" data-signin="confirm">
-            <div className="space-y-1"><p className="break-all text-[15px] font-semibold">{email}</p><p className="text-sm text-muted-foreground">{t("tap")}</p></div>
-            {done ? <p className="flex items-center justify-center gap-2 text-sm"><Loader2 className="size-4 animate-spin" />{t(paid ? "openingCheckout" : "signingIn")}</p>
-              : inbox && <Button asChild className="h-11 w-full"><a href={inbox} target="_blank" rel="noopener noreferrer">{t("gmail")}</a></Button>}
+          <div className="si-stack si-center" data-signin="confirm">
+            <div><p className="si-strong">{email}</p><p className="si-sub">{t("tap")}</p></div>
+            {done ? <p className="si-sub flex items-center justify-center gap-2"><Loader2 className="size-4 animate-spin" />{t(paid ? "openingCheckout" : "signingIn")}</p>
+              : <>
+                {inbox && <a className="si-btn" href={inbox} target="_blank" rel="noopener noreferrer">{t("gmail")}</a>}
+                <div className="si-group">
+                  {row(t("done"), signIn, busy)}
+                  {row(t("resend"), resend, busy)}
+                  {row(t("change"), () => { setPw(""); go("signup") })}
+                  {row(t("forgot"), () => go("recover"))}
+                </div>
+              </>}
+            {status}
           </div>
         ) : (<>
           {view !== "recover" && <GoogleButton label={t("google")} or={t("or")} next={() => location.pathname + location.search + location.hash} onStart={() => awaitEmail("")} />}
-          <form onSubmit={submit} className="space-y-3">
-            <div className="space-y-1.5"><Label htmlFor="plan-email">{t("email")}</Label><Input id="plan-email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} className="h-11" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-            {view !== "recover" && <div className="space-y-1.5"><Label htmlFor="plan-pw">{t("password")}</Label>
-              <div className="relative"><Input id="plan-pw" type={show ? "text" : "password"} autoComplete={view === "login" ? "current-password" : "new-password"} autoCapitalize="none" spellCheck={false} placeholder={view === "signup" ? t("rule") : undefined} className="h-11 pr-16" required minLength={8} maxLength={72} value={pw} onChange={(e) => setPw(e.target.value)} />
-                <button type="button" aria-pressed={show} onClick={() => setShow(!show)} className="absolute inset-y-0 right-0 px-3 text-[12.5px] text-muted-foreground">{t(show ? "hide" : "show")}</button></div></div>}
+          <form onSubmit={submit} className="si-stack">
+            <div className="si-group">
+              <div className="si-field"><input id="plan-email" type="email" aria-label={t("email")} placeholder={t("email")} autoComplete="username" autoCapitalize="none" spellCheck={false} required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+              {view !== "recover" && <div className="si-field"><input id="plan-pw" type={show ? "text" : "password"} aria-label={t("password")} placeholder={t("password")} autoComplete={view === "login" ? "current-password" : "new-password"} autoCapitalize="none" spellCheck={false} required minLength={8} maxLength={72} value={pw} onChange={(e) => setPw(e.target.value)} />
+                <button type="button" className="si-peek" aria-pressed={show} onClick={() => setShow(!show)}>{t(show ? "hide" : "show")}</button></div>}
+            </div>
+            {view === "signup" && <p className="si-note">{t("rule")}</p>}
             {view === "signup" && <ReleasePolicies />}
-            <Button type="submit" className="h-auto min-h-11 w-full whitespace-normal py-2 leading-snug" disabled={busy || done}>{done ? <><Loader2 className="animate-spin" />{t(paid ? "openingCheckout" : "signingIn")}</> : busy ? t("busy") : action}</Button>
-            {paid && view === "signup" && <p className="text-center text-[12.5px] text-muted-foreground">{t("checkoutNext")}</p>}
+            <button type="submit" className="si-btn" disabled={busy || done}>{done ? <><Loader2 className="size-5 animate-spin" />{t(paid ? "openingCheckout" : "signingIn")}</> : busy ? t("busy") : action}</button>
+            {paid && view === "signup" && <p className="si-msg">{t("checkoutNext")}</p>}
           </form>
+          {!done && <div className="si-links">
+            <button type="button" className="si-text" onClick={() => go(view === "signup" || view === "recover" ? "login" : "signup")}>{t(view === "signup" || view === "recover" ? "signin" : "create")}</button>
+            {view === "login" && <button type="button" className="si-text" onClick={() => go("recover")}>{t("forgot")}</button>}
+          </div>}
+          {msg && status}
         </>)}
-        {msg && <Alert variant={msg.ok ? "success" : "destructive"}><AlertDescription>{t(msg.key)}</AlertDescription></Alert>}
-        {!done && <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-          {view === "confirm" ? <>
-            <Button type="button" variant="link" className={link} disabled={busy} onClick={signIn}>{t("done")}</Button>
-            <Button type="button" variant="link" className={link} disabled={busy} onClick={resend}>{t("resend")}</Button>
-            <Button type="button" variant="link" className={link} onClick={() => { setPw(""); go("signup") }}>{t("change")}</Button>
-            <Button type="button" variant="link" className={link} onClick={() => go("recover")}>{t("forgot")}</Button>
-          </> : <>
-            <Button type="button" variant="link" className={link} onClick={() => go(view === "signup" || view === "recover" ? "login" : "signup")}>{t(view === "signup" || view === "recover" ? "signin" : "create")}</Button>
-            {view === "login" && <Button type="button" variant="link" className={link} onClick={() => go("recover")}>{t("forgot")}</Button>}
-          </>}
-        </div>}
       </DialogContent>
     </Dialog>)
 }

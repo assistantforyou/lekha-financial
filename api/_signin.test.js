@@ -216,5 +216,12 @@ const link = (extra = "") => new URLSearchParams(`access_token=${jwt("u1")}&refr
   assert.match(page("app/src/App.jsx"), /PT_SIGNIN\.NEW_KEY/);
   for (const f of ["login/src/Login.jsx", "app/src/components/PlanSignup.jsx"]) assert.match(page(f), /\.confirmed\(/, f + " lands a confirmed account on the profile");
 
+  // one native-app look on every sign-in surface and the profile
+  for (const f of ["login/login.html", "public/auth-callback.html", "app/index.html"]) assert.match(page(f), /<link rel="stylesheet" href="\/pt-signin\.css"/, f);
+  for (const f of ["login/src/Login.jsx", "public/auth-callback.html", "app/src/components/PlanSignup.jsx"]) for (const c of ["si-group", "si-btn"]) assert.ok(page(f).includes(c), `${f} uses ${c}`);
+  assert.match(page("app/src/components/PlanSignup.jsx"), /si-sheet/, "a bottom sheet on phones");
+  const profile = page("app/src/pages/account.jsx");
+  assert.ok(/si-profile/.test(profile) && /si-group/.test(profile) && !/function AuthForms/.test(profile), "the profile is a grouped list, and guests get the same sign-in screens");
+
   console.log("sign-in: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

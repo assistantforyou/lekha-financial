@@ -5,32 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Account · LEKHA Financials</title>
-<style>
-  :root{--bg:#f4f6f8;--card:#fff;--fg:#14202b;--muted:#5b6b7a;--line:#d8e0e7;--accent:#0f766e;--accent-fg:#fff;--bad:#b42318;--ok:#0f766e}
-  @media (prefers-color-scheme:dark){:root{--bg:#0b1117;--card:#121a22;--fg:#e6edf3;--muted:#8b9aa8;--line:#243241;--accent:#2dd4bf;--accent-fg:#06201d;--bad:#f87171;--ok:#2dd4bf}}
-  *{box-sizing:border-box}
-  body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  main{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
-  .brand{font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
-  h1{font-size:22px;line-height:1.25;margin:0 0 8px}
-  p{margin:0 0 16px;color:var(--muted)}
-  label{display:block;font-size:13px;color:var(--muted);margin:0 0 12px}
-  input{display:block;width:100%;margin-top:4px;padding:11px 12px;font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:8px}
-  input:focus{outline:2px solid var(--accent);outline-offset:1px}
-  .btn{display:block;width:100%;padding:12px 14px;font:inherit;font-weight:600;text-align:center;text-decoration:none;color:var(--accent-fg);background:var(--accent);border:0;border-radius:8px;cursor:pointer}
-  .btn{overflow-wrap:anywhere}
-  .btn[disabled]{opacity:.6;cursor:default}
-  .btn.ghost{color:var(--fg);background:transparent;border:1px solid var(--line);margin-top:10px}
-  .msg{min-height:20px;margin:0 0 12px;font-size:14px}
-  .msg.bad{color:var(--bad)}
-  .field{position:relative;display:block}
-  .field input{padding-right:84px}
-  .peek{position:absolute;right:0;bottom:0;top:4px;padding:0 12px;font:inherit;font-size:13px;color:var(--muted);background:transparent;border:0;cursor:pointer}
-  .who{overflow-wrap:anywhere}
-</style>
+<meta name="theme-color" content="#0b0e11">
+<link rel="stylesheet" href="/pt-signin.css">
 </head>
-<body>
-<main id="card" aria-live="polite"><p class="brand">LEKHA Financials</p></main>
+<body class="si-root">
+<div class="si si-page">
+  <header class="si-bar"><img class="si-logo" src="/v3/brand/lekha-logo-white@2x.png" alt="LEKHA Financials"></header>
+  <main id="card" class="si-body si-center" aria-live="polite"></main>
+</div>
 <script src="/pt-signin.js"></script>
 <script>
 (function () {
@@ -51,52 +33,60 @@
   document.documentElement.lang = lang;
   function t(key, value) { return S.t(key, lang, value); }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  function show(title, text, extra) {
+  var MARKS = {
+    wait: "<div class='si-spinner' aria-hidden='true'></div>",
+    ok: "<div class='si-mark' aria-hidden='true'><svg width='40' height='40' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M5 12.5l4.5 4.5L19 7.5'/></svg></div>",
+    alert: "<div class='si-mark' aria-hidden='true'><svg width='40' height='40' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round'><circle cx='12' cy='12' r='8.5'/><path d='M12 8v5M12 16.4v.1'/></svg></div>"
+  };
+  function show(title, text, extra, mark) {
     document.title = (title ? title + " · " : "") + "LEKHA Financials";
-    card.innerHTML = "<p class='brand'>LEKHA Financials</p>" + (title ? "<h1>" + esc(title) + "</h1>" : "") + (text ? "<p class='who'>" + esc(text) + "</p>" : "") + (extra || "");
+    card.innerHTML = (MARKS[mark] || mark || "") + (title ? "<h1 class='si-title'>" + esc(title) + "</h1>" : "") + (text ? "<p class='si-sub si-strong'>" + esc(text) + "</p>" : "") + (extra || "");
   }
-  function button(href, label) { return "<a class='btn' href='" + href + "'>" + esc(label) + "</a>"; }
+  function button(href, label) { return "<a class='si-btn' href='" + href + "'>" + esc(label) + "</a>"; }
   var toLogin = button("/login.html", t("signin"));
+  function waiting() { show(t("signingIn"), "", "", "wait"); }
   function leave(next) { location.replace(next || "/"); }
-  /* what happened to the sign-in (public/pt-signin.js): straight in, one click with the address shown, or by hand */
+  /* what happened to the sign-in (public/pt-signin.js): straight in, one tap with the address shown, or by hand */
   function arrive(r) {
-    if (r.step === "enter") { show(t("signingIn")); leave(r.next); return; }
+    if (r.step === "enter") { waiting(); leave(r.next); return; }
     if (r.step === "ask") {
-      show("", r.other ? t("signedAs", r.other) : "",
-        "<button class='btn' id='enter' type='button'>" + esc(t("continueAs", r.email)) + "</button>" +
-        "<a class='btn ghost' href='" + (r.other ? "/'>" + esc(t("stay")) : "/login.html'>" + esc(t("notYou"))) + "</a>");
+      show("", "", "<p class='si-strong'>" + esc(r.email) + "</p>" + (r.other ? "<p class='si-sub'>" + esc(t("signedAs", r.other)) + "</p>" : "") +
+        "<button class='si-btn' id='enter' type='button'>" + esc(t("next")) + "</button>" +
+        "<a class='si-text' href='" + (r.other ? "/'>" + esc(t("stay")) : "/login.html'>" + esc(t("notYou"))) + "</a>",
+        "<div class='si-avatar' aria-hidden='true'>" + esc(r.email.slice(0, 1)) + "</div>");
       document.getElementById("enter").addEventListener("click", function () { if (S.enter(r.session)) leave(r.next); else leave("/login.html"); });
       return;
     }
-    show(t("signin"), "", toLogin);
+    show(t("signin"), "", toLogin, "ok");
   }
 
   if (failure) {
-    if (S.startedSSO()) { show(t("notFinished"), "", toLogin); return; }
+    if (S.startedSSO()) { show(t("notFinished"), "", toLogin, "alert"); return; }
     // already signed in here (the link was opened a second time): nothing is wrong
-    if (S.session()) { show(t("youIn"), "", button("/", t("next"))); return; }
-    show(t("expired"), "", toLogin);
+    if (S.session()) { show(t("youIn"), "", button("/", t("next")), "ok"); return; }
+    show(t("expired"), "", toLogin, "alert");
     return;
   }
   // secure email change: the first of the two links returns only a notice; say so instead of silently leaving
   var notice = h.get("message") || q.get("message") || "";
-  if (!token && notice) { show(t("check"), /other email/i.test(notice) ? t("otherLink") : notice, toLogin); return; }
+  if (!token && notice) { show(t("check"), /other email/i.test(notice) ? t("otherLink") : notice, toLogin, "ok"); return; }
   // back from Google
-  if (!token && code) { show(t("signingIn")); S.finishSSO(code).then(function (r) { if (r.step === "enter") arrive(r); else show(t("notFinished"), "", toLogin); }); return; }
+  if (!token && code) { waiting(); S.finishSSO(code).then(function (r) { if (r.step === "enter") arrive(r); else show(t("notFinished"), "", toLogin, "alert"); }); return; }
   if (!token) { location.replace("/"); return; }
 
   if (type === "recovery") {
-    card.innerHTML = "<p class='brand'>LEKHA Financials</p><h1>" + esc(t("newPassword")) + "</h1><p class='who' id='who'></p>" +
-      "<form id='f' novalidate><label>" + esc(t("rule")) + "<span class='field'><input id='p1' type='password' autocomplete='new-password' autocapitalize='none' minlength='8' maxlength='72' required>" +
-      "<button class='peek' id='peek' type='button' aria-pressed='false'>" + esc(t("show")) + "</button></span></label>" +
-      "<div class='msg' id='m' role='status'></div><button class='btn' id='save' type='submit'>" + esc(t("save")) + "</button></form>";
+    card.className = "si-body";
+    card.innerHTML = "<h1 class='si-title'>" + esc(t("newPassword")) + "</h1><p class='si-sub si-wrap' id='who'></p>" +
+      "<form id='f' novalidate><div class='si-group'><div class='si-field'><input id='p1' type='password' autocomplete='new-password' autocapitalize='none' minlength='8' maxlength='72' required aria-label='" + esc(t("newPassword")) + "' placeholder='" + esc(t("newPassword")) + "'>" +
+      "<button class='si-peek' id='peek' type='button' aria-pressed='false'>" + esc(t("show")) + "</button></div></div><p class='si-note'>" + esc(t("rule")) + "</p>" +
+      "<button class='si-btn' id='save' type='submit'>" + esc(t("save")) + "</button><p class='si-msg' id='m' role='status'></p></form>";
     var form = document.getElementById("f"), msg = document.getElementById("m"), save = document.getElementById("save"), input = document.getElementById("p1"), peek = document.getElementById("peek");
-    input.focus();
+    if (matchMedia("(pointer: fine)").matches) input.focus();
     peek.addEventListener("click", function () { var on = input.type === "password"; input.type = on ? "text" : "password"; peek.textContent = t(on ? "hide" : "show"); peek.setAttribute("aria-pressed", String(on)); });
     // say whose password this is before it is changed
     fetch("/api/auth/me", { headers: { Authorization: "Bearer " + token } }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) { var w = document.getElementById("who"); if (w && j && j.email) w.textContent = j.email; }).catch(function () {});
-    var say = function (key, bad) { msg.className = bad ? "msg bad" : "msg"; msg.textContent = t(key); };
+    var say = function (key, bad) { msg.className = bad ? "si-msg bad" : "si-msg"; msg.textContent = t(key); };
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
       var password = input.value;
@@ -104,16 +94,16 @@
       save.disabled = true; say("busy");
       fetch("/api/auth/password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ password: password }) })
         .then(function (r) {
-          if (r.ok) { show(t("signingIn")); S.afterReset(token, password).then(arrive); return; }
+          if (r.ok) { card.className = "si-body si-center"; waiting(); S.afterReset(token, password).then(arrive); return; }
           save.disabled = false; say(r.status === 401 || r.status === 400 ? "failed" : S.errorKey(r.status), true);
         })
         .catch(function () { save.disabled = false; say("offline", true); });
     });
     return;
   }
-  if (type === "email_change") { show(t("emailChanged"), "", toLogin); return; }
-  show(t("signingIn"));
-  S.finish(h).then(arrive, function () { show(t("signin"), "", toLogin); });
+  if (type === "email_change") { show(t("emailChanged"), "", toLogin, "ok"); return; }
+  waiting();
+  S.finish(h).then(arrive, function () { show(t("signin"), "", toLogin, "ok"); });
 })();
 </script>
 </body>

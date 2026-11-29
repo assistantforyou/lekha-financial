@@ -1,9 +1,6 @@
 import { ReleasePolicies } from "../../app/src/components/ReleasePolicies"
 import { GoogleButton } from "../../app/src/components/GoogleButton"
 import * as React from "react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 
 // Session storage, return addresses and the wait for a confirmation e-mail: public/pt-signin.js, loaded by login.html.
 const S = () => window.PT_SIGNIN
@@ -75,7 +72,7 @@ export default function Login() {
   React.useEffect(() => {
     document.documentElement.lang = lang
     document.title = `${title} · Lekha Financials`
-    first.current?.focus()
+    if (matchMedia("(pointer: fine)").matches) first.current?.focus()   // on a phone nothing is focused until tapped
   }, [mode])
 
   // set while a new address waits for its confirmation: signing in then lands on the profile (a plan being bought comes first)
@@ -176,67 +173,61 @@ export default function Login() {
   }
 
   const go = (next) => { awaited.current = null; setMsg(null); setPassword(""); setShow(false); setMode(next) }
-  const link = "h-auto px-0 text-[13px]"
   const inbox = S().inbox(email)
+  const row = (label, onClick) => (
+    <button type="button" className="si-row" disabled={busy} onClick={onClick}><span className="si-grow">{label}</span><span className="si-chev" aria-hidden="true" /></button>)
+  const status = <p aria-live="polite" className={"si-msg" + (msg?.kind === "err" ? " bad" : "")}>{msg ? t(msg.key) : ""}</p>
 
   return (
-    <div translate="no" className="notranslate flex min-h-svh flex-col items-center justify-center px-6 py-16">
-      <select aria-label="Language" value={lang} onChange={(e) => S().setLang(e.target.value)} className="fixed top-3 right-3 h-9 rounded-md border border-input bg-background px-2 text-[13px]">
-        {S().LANGS.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
-      </select>
-      <img
-        src="/login/lekha.png"
-        alt="Lekha Financials"
-        draggable={false}
-        className="mb-9 h-11 w-auto select-none"
-      />
+    <div translate="no" className="si si-page notranslate">
+      <header className="si-bar">
+        <img src="/v3/brand/lekha-logo-white@2x.png" alt="Lekha Financials" draggable={false} className="si-logo" />
+        <select aria-label="Language" value={lang} onChange={(e) => S().setLang(e.target.value)} className="si-lang">
+          {S().LANGS.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+        </select>
+      </header>
 
-      <div className="w-full max-w-[288px]">
-        <h1 className="mb-6 text-center text-[17px] font-normal tracking-[0.01em] text-foreground">{title}</h1>
-
-        {waiting ? (
-          <div className="space-y-5 text-center" data-signin="confirm">
-            <div className="space-y-1">
-              <p className="break-all text-[15px] font-semibold">{email.trim()}</p>
-              <p className="text-[14px] text-muted-foreground">{t("tap")}</p>
-            </div>
-            {inbox && <Button asChild className="h-11 w-full"><a href={inbox} target="_blank" rel="noopener noreferrer">{t("gmail")}</a></Button>}
-            <div className="flex flex-wrap justify-center gap-x-5 gap-y-2">
-              <Button type="button" variant="link" className={link} disabled={busy} onClick={() => signIn(true)}>{t("done")}</Button>
-              <Button type="button" variant="link" className={link} disabled={busy} onClick={resend}>{t("resend")}</Button>
-              <Button type="button" variant="link" className={link} onClick={() => go("setup")}>{t("change")}</Button>
-              <Button type="button" variant="link" className={link} onClick={recover}>{t("forgot")}</Button>
-            </div>
+      {waiting ? (
+        <main className="si-body si-center" data-signin="confirm">
+          <div className="si-mark" aria-hidden="true">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7.5 8 6 8-6" /></svg>
           </div>
-        ) : (
-          <>
-            <GoogleButton label={t("google")} or={t("or")} next={nextUrl} />
-            <form onSubmit={(e) => { e.preventDefault(); setup ? create() : signIn() }} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="email">{t("email")}</Label>
-                <Input ref={first} id="email" type="email" name="email" autoComplete="email" autoCapitalize="none" spellCheck={false} className="h-11" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <h1 className="si-title">{title}</h1>
+          <div><p className="si-strong">{email.trim()}</p><p className="si-sub">{t("tap")}</p></div>
+          {inbox && <a className="si-btn" href={inbox} target="_blank" rel="noopener noreferrer">{t("gmail")}</a>}
+          <div className="si-group">
+            {row(t("done"), () => signIn(true))}
+            {row(t("resend"), resend)}
+            {row(t("change"), () => go("setup"))}
+            {row(t("forgot"), recover)}
+          </div>
+          {status}
+        </main>
+      ) : (
+        <main className="si-body">
+          <h1 className="si-title">{title}</h1>
+          <GoogleButton label={t("google")} or={t("or")} next={nextUrl} />
+          <form onSubmit={(e) => { e.preventDefault(); setup ? create() : signIn() }}>
+            <div className="si-group">
+              <div className="si-field">
+                <input ref={first} id="email" type="email" name="email" aria-label={t("email")} placeholder={t("email")} autoComplete="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required />
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="password">{t("password")}</Label>
-                <div className="relative">
-                  <Input id="password" type={show ? "text" : "password"} name="password" autoComplete={setup ? "new-password" : "current-password"} autoCapitalize="none" spellCheck={false} placeholder={setup ? t("rule") : undefined} minLength={8} maxLength={72} className="h-11 pr-16" value={password} onChange={(e) => setPassword(e.target.value)} required />
-                  <button type="button" aria-pressed={show} onClick={() => setShow(!show)} className="absolute inset-y-0 right-0 px-3 text-[12.5px] text-muted-foreground">{t(show ? "hide" : "show")}</button>
-                </div>
+              <div className="si-field">
+                <input id="password" type={show ? "text" : "password"} name="password" aria-label={t("password")} placeholder={t("password")} autoComplete={setup ? "new-password" : "current-password"} autoCapitalize="none" spellCheck={false} minLength={8} maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <button type="button" className="si-peek" aria-pressed={show} onClick={() => setShow(!show)}>{t(show ? "hide" : "show")}</button>
               </div>
-              <Button type="submit" className="h-11 w-full" disabled={busy}>{busy ? t("busy") : title}</Button>
-            </form>
-            {setup && <ReleasePolicies />}
-            <div className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-2">
-              <Button type="button" variant="link" className={link} onClick={() => go(setup ? "login" : "setup")}>{t(setup ? "signin" : "create")}</Button>
-              {!setup && <Button type="button" variant="link" className={link} onClick={recover}>{t("forgot")}</Button>}
             </div>
-          </>
-        )}
-
-        <p aria-live="polite" className={"mt-4 min-h-[1rem] text-center text-[13.5px] leading-snug " + (msg?.kind === "err" ? "text-destructive" : "text-muted-foreground")}>
-          {msg ? t(msg.key) : ""}
-        </p>
-      </div>
+            {setup && <p className="si-note">{t("rule")}</p>}
+            <button type="submit" className="si-btn" disabled={busy}>{busy ? t("busy") : title}</button>
+          </form>
+          {setup && <ReleasePolicies />}
+          <div className="si-links">
+            <button type="button" className="si-text" onClick={() => go(setup ? "login" : "setup")}>{t(setup ? "signin" : "create")}</button>
+            {!setup && <button type="button" className="si-text" onClick={recover}>{t("forgot")}</button>}
+          </div>
+          {status}
+        </main>
+      )}
     </div>
   )
 }

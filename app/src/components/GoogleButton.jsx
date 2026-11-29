@@ -2,15 +2,9 @@ import { useEffect, useState } from "react"
 
 /* "Continue with Google": shown only while the provider is switched on in Supabase (GET /api/auth/providers), and never
    inside an app's built-in browser, where Google refuses to sign anyone in (public/pt-signin.js). Shared by the app and
-   the sign-in bundle, so it styles itself and imports nothing. */
+   the sign-in bundle: styled by public/pt-signin.css, and imports nothing. */
 let asked = null
 const enabled = () => (asked = asked || fetch("/api/auth/providers").then((r) => (r.ok ? r.json() : null)).then((j) => !!(j && j.google)).catch(() => false))
-
-const S = {
-  button: { display: "flex", alignItems: "center", justifyContent: "center", gap: 10, width: "100%", minHeight: 44, padding: "0 14px", borderRadius: 8, border: "1px solid #747775", background: "#fff", color: "#1f1f1f", font: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" },
-  row: { display: "flex", alignItems: "center", gap: 10, margin: "14px 0", fontSize: 12, opacity: 0.7 },
-  line: { flex: 1, height: 1, background: "currentColor", opacity: 0.25 },
-}
 
 const Mark = () => (
   <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
@@ -35,8 +29,8 @@ export function GoogleButton({ label, or, next, onStart }) {
     if (onStart) onStart()
     try { await window.PT_SIGNIN.startSSO("google", typeof next === "function" ? next() : next) } catch (e) { setBusy(false) }
   }
-  return (<div translate="no" className="notranslate">
-    <button type="button" onClick={start} disabled={busy} data-signin="google" style={{ ...S.button, opacity: busy ? 0.7 : 1 }}><Mark /><span>{label}</span></button>
-    <div style={S.row}><span style={S.line} />{or}<span style={S.line} /></div>
+  return (<div translate="no" className="si-stack notranslate">
+    <button type="button" onClick={start} disabled={busy} data-signin="google" className="si-btn si-google"><Mark /><span>{label}</span></button>
+    <div className="si-or">{or}</div>
   </div>)
 }

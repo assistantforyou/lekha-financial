@@ -1,7 +1,7 @@
 import { track, planParams } from "@/lib/pixel"
 import { ReleasePolicies } from "../components/ReleasePolicies"
 import { useEffect, useRef, useState } from "react"
-import { AlertTriangle, Check, CircleHelp, Download, LogOut, RefreshCw, Upload } from "lucide-react"
+import { AlertTriangle, Check, CircleHelp, Download, RefreshCw, Upload, UserRound } from "lucide-react"
 import { ui } from "@/tour/copy"
 import { startTour } from "@/tour/store"
 import { toast } from "sonner"
@@ -29,38 +29,46 @@ const Seg = ({ value, onChange, options, label }) => <div role="group" aria-labe
 const errMsg = (e) => (e && e.message) || "Something went wrong. Try again."
 
 /* ---------------- Profile ---------------- */
-function AuthForms() {
-  const [mode, setMode] = useState("login"), [email, setEmail] = useState(""), [pw, setPw] = useState(""), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null)
-  const submit = async (e) => {
-    e.preventDefault(); setBusy(true); setMsg(null)
-    try {
-      if (mode === "recover") { const j = await A.recover(email); setMsg({ ok: true, t: j.message }) }
-      else { const j = mode === "login" ? await A.login(email, pw) : await A.signup(email, pw); if (mode === "signup") track("CompleteRegistration", { status: true, content_name: "Free", value: 0, currency: "THB" }, "reg"); if (j.confirm) setMsg({ ok: true, t: j.message }); else { toast.success("Signed in. Loading your account…"); setTimeout(() => (location.href = location.pathname + "#/portfolio/overview"), 200); setTimeout(() => location.reload(), 350) } }
-    } catch (err) { setMsg({ ok: false, t: errMsg(err) }) } finally { setBusy(false) }
-  }
-  return (<Card><CardHeader><CardTitle>{mode === "login" ? "Sign in" : mode === "signup" ? "Create your free account" : "Reset your password"}</CardTitle><CardDescription>{isDemo() ? "You are exploring the demo. An account keeps your own holdings, watchlist, layout and settings on every device and switches to real market data." : "Use your email and password."}</CardDescription></CardHeader>
-    <form onSubmit={submit}><CardContent className="space-y-3"><Field label="Email" id="auth-email"><Input id="auth-email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-      {mode !== "recover" && <Field label="Password" id="auth-pw" hint={mode === "signup" ? "8 to 72 characters." : undefined}><Input id="auth-pw" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={8} maxLength={72} value={pw} onChange={(e) => setPw(e.target.value)} /></Field>}
-      {mode === "signup" && <ReleasePolicies />}
-      {msg && <Alert variant={msg.ok ? "success" : "destructive"}><AlertDescription>{msg.t}</AlertDescription></Alert>}</CardContent>
-      <CardFooter className="flex-wrap"><Button type="submit" disabled={busy}>{busy ? "One moment…" : mode === "login" ? "Sign in" : mode === "signup" ? "Create account" : "Send reset link"}</Button>
-        {mode !== "login" && <Button type="button" variant="ghost" onClick={() => setMode("login")}>Have an account? Sign in</Button>}{mode === "login" && <><Button type="button" variant="outline" onClick={() => setMode("signup")}>Create account</Button><Button type="button" variant="ghost" onClick={() => setMode("recover")}>Forgot password?</Button></>}</CardFooter></form></Card>)
+const PLAN_LABEL = { free: "Free", paid: "Paid", premium: "Premium" }
+const Row = ({ label, value, onClick, children, ...p }) => {
+  const Tag = onClick ? "button" : "div"
+  return (<Tag {...(onClick ? { type: "button", onClick } : {})} className="si-row" {...p}><span className={value === undefined && !children ? "si-grow" : ""}>{label}</span>
+    {children}{value !== undefined && <span className="si-value ml-auto">{value}</span>}{onClick && <span className="si-chev" aria-hidden="true" />}</Tag>)
 }
-export function Profile({ item, navigate, me }) {
+/* Drawn like a native settings screen (public/pt-signin.css): who you are, then grouped rows. */
+export function Profile({ navigate, me }) {
   const sess = useSession(), signedIn = !!(sess && sess.access_token), demo = isDemo(), [name, setName] = useState(() => A.getPref("displayName", "")), tier = useTier()
-  const sync = window.PT_SYNC ? PT_SYNC.status : null
-  return (<div><PageHeader title={item.title} description={item.desc} />
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {demo && signedIn && <Alert variant="warn" className="lg:col-span-2"><div><AlertTitle>Demo mode is on</AlertTitle><AlertDescription>You are signed in but exploring the simulated portfolio. Your real data is untouched. <a className="text-primary underline" href={location.pathname}>Exit demo and load my portfolio</a></AlertDescription></div></Alert>}
-      {signedIn && !demo ? <>
-        <Card><CardHeader><div className="flex items-center gap-3"><div className="grid size-12 shrink-0 place-items-center rounded-full bg-accent text-lg font-semibold text-primary">{(name || sess.email || "?").slice(0, 1).toUpperCase()}</div><div className="min-w-0"><CardTitle className="truncate">{name || (sess.email || "").split("@")[0]}</CardTitle><CardDescription className="truncate">{sess.email}</CardDescription></div></div></CardHeader>
-          <CardContent className="space-y-3"><Field label="Display name" id="dn" hint="Shown in the app. Saved with your preferences and synced to your account."><div className="flex gap-2"><Input id="dn" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /><Button variant="outline" onClick={() => { A.setPref("displayName", name.trim()); toast.success("Saved") }}>Save</Button></div></Field>
-            <dl className="grid grid-cols-2 gap-y-2 text-sm"><dt className="text-muted-foreground">Plan</dt><dd><Badge variant="secondary">{me ? me.tier : tier || "…"}</Badge>{me && me.is_admin && <Badge variant="warn" className="ml-1">Admin</Badge>}</dd>
-              {me && me.period_end && me.tier !== "free" && <><dt className="text-muted-foreground">Renews</dt><dd>{date(me.period_end)}</dd></>}<dt className="text-muted-foreground">Sync</dt><dd>{sync ? (sync.error ? <span className="down-t">Error: {sync.error}</span> : sync.pending ? `Saving ${sync.pending}…` : "Up to date") : "–"}</dd></dl></CardContent>
-          <CardFooter className="flex-wrap"><Button variant="outline" onClick={() => navigate("account/plans")}>Plans & billing</Button><Button variant="ghost" onClick={async () => { await A.logout(); location.href = location.pathname + "#/portfolio/overview"; location.reload() }}><LogOut />Sign out</Button></CardFooter></Card>
-        <Card><CardHeader><CardTitle>Your data</CardTitle><CardDescription>Holdings, watchlist, saved valuations, layouts and reports live in this browser and are mirrored to your account.</CardDescription></CardHeader><CardContent><Button variant="outline" onClick={() => navigate("account/data")}>Export, import and sync</Button></CardContent></Card></>
-        : <><AuthForms /><Card><CardHeader><CardTitle>What an account adds</CardTitle></CardHeader><CardContent className="space-y-2 text-sm text-muted-foreground"><p>• Real prices, news and filings on your own holdings instead of the demo portfolio.</p><p>• Holdings, watchlist, layout and settings sync across devices.</p><p>• Paid and Premium plans add deeper history, more symbols and higher AI limits.</p><p>Your password never reaches this page's code after sign-in: only a session token is stored in this browser.</p></CardContent></Card></>}
-    </div></div>)
+  const sync = window.PT_SYNC ? PT_SYNC.status : null, S = window.PT_SIGNIN
+  const saved = useRef(name)
+  const save = () => { const v = name.trim(); if (v === saved.current) return; saved.current = v; A.setPref("displayName", v); toast.success("Saved") }
+  if (!signedIn) {
+    const join = (mode) => `/login.html?${mode ? "mode=signup&" : ""}next=${encodeURIComponent("/#/account/profile")}`
+    return (<div className="si si-themed si-profile">
+      <div className="si-head si-center"><div className="si-avatar" aria-hidden="true"><UserRound className="size-11" strokeWidth={1.8} /></div><h1 className="si-name">Your account</h1><p className="si-sub">Your holdings on real market data, saved on every device.</p></div>
+      <a className="si-btn" href={join(true)} translate="no">{S.t("create")}</a>
+      <a className="si-text" href={join(false)} translate="no">{S.t("signin")}</a>
+    </div>)
+  }
+  const plan = (me && me.tier) || tier
+  return (<div className="si si-themed si-profile">
+    {demo && <Alert variant="warn"><div><AlertTitle>Demo mode is on</AlertTitle><AlertDescription>You are signed in but exploring the simulated portfolio. Your real data is untouched. <a className="text-primary underline" href={location.pathname}>Exit demo and load my portfolio</a></AlertDescription></div></Alert>}
+    <div className="si-head si-center">
+      <div className="si-avatar" aria-hidden="true">{(name || sess.email || "?").slice(0, 1)}</div>
+      {name ? <><h1 className="si-name">{name}</h1><p className="si-sub si-wrap">{sess.email}</p></> : <h1 className="si-name si-wrap">{sess.email}</h1>}
+    </div>
+    <div className="si-group">
+      <Row label="Plan" value={plan ? `${PLAN_LABEL[plan] || plan}${me && me.is_admin ? " · Admin" : ""}` : "…"} onClick={() => navigate("account/plans")} />
+      {me && me.period_end && me.tier !== "free" && <Row label="Renews" value={date(me.period_end)} />}
+    </div>
+    <div className="si-group">
+      <label className="si-row"><span>Display name</span><input id="dn" value={name} maxLength={40} placeholder="Add a name" onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} /></label>
+      <Row label="Sync" value={sync ? (sync.error ? "Not synced" : sync.pending ? `Saving ${sync.pending}…` : "Up to date") : "–"} />
+      <Row label="Export, import and sync" onClick={() => navigate("account/data")} />
+    </div>
+    <div className="si-group">
+      <button type="button" className="si-row si-danger" onClick={async () => { await A.logout(); location.href = location.pathname + "#/portfolio/overview"; location.reload() }}>Sign out</button>
+    </div>
+  </div>)
 }
 
 /* ---------------- Preferences ---------------- */
