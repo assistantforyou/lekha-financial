@@ -1,0 +1,9 @@
+{
+  "note": "QR (PromptPay) prices in THB, paid once. Longer terms are whole months of the monthly price: no discount. Read by api/_pass.js (the authority) and the Plans page.",
+  "terms": [
+    { "id": "30d", "label": "30 days", "days": 30, "thb": { "paid": 399, "premium": 599 } },
+    { "id": "90d", "label": "3 months", "days": 90, "thb": { "paid": 1197, "premium": 1797 } },
+    { "id": "180d", "label": "6 months", "days": 180, "thb": { "paid": 2394, "premium": 3594 } },
+    { "id": "365d", "label": "1 year", "days": 365, "thb": { "paid": 4788, "premium": 7188 } }
+  ]
+}

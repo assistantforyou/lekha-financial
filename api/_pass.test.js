@@ -50,6 +50,7 @@ const event = async (type, object) => {
   await webhook(req, res); return res.code;
 };
 const session = (id, plan, over = {}) => ({ id, mode: "payment", payment_status: "paid", currency: "thb", amount_total: plan === "premium" ? 59900 : 39900, client_reference_id: "a", customer: "cus_a", metadata: { kind: "pass", plan, user_id: "a" }, ...over });
+const termSession = (id, plan, term, thb) => session(id, plan, { amount_total: thb * 100, metadata: { kind: "pass", plan, user_id: "a", term } });
 const fresh = (extra = {}) => { profile = { user_id: "a", email: "a@example.test", plan: "free", updated_at: "2026-01-01T00:00:00+00:00", ...extra }; marks = new Set(); sent = null; listed = []; patchFails = false; markFails = false; checkout._resetPriceCache(); };
 const daysLeft = () => (Date.parse(profile.period_end) - Date.now()) / DAY;
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} !~ ${b}`);
@@ -62,6 +63,17 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} !~ ${b}`);
   assert.equal(sent["line_items[0][price_data][product_data][name]"], "LEKHA Financials Paid, 30 days");
   assert.equal(sent["metadata[kind]"], "pass"); assert.equal(sent["metadata[plan]"], "paid"); assert.equal(sent.client_reference_id, "a");
   assert.ok(!Object.keys(sent).some((k) => k.startsWith("subscription_data")));
+  assert.equal(sent["metadata[term]"], "30d", "no choice means 30 days");
+  // longer terms: the server's price for each, named on the Stripe page; anything else is refused
+  const TERMS = require("./_data/passes.json").terms, { PRICING } = require("./_tiers");
+  assert.deepEqual(TERMS.map((t) => [t.id, t.days]), [["30d", 30], ["90d", 90], ["180d", 180], ["365d", 365]]);
+  for (const [i, months] of [1, 3, 6, 12].entries()) for (const plan of ["paid", "premium"]) {
+    const t = TERMS[i]; assert.ok(Number.isInteger(t.thb[plan]) && t.thb[plan] > 0 && t.thb[plan] <= months * PRICING[plan].thb, `${plan} ${t.id} never costs more than paying monthly`);
+    fresh(); assert.equal((await call({ plan, method: "qr", term: t.id })).code, 200);
+    assert.equal(sent["line_items[0][price_data][unit_amount]"], String(t.thb[plan] * 100)); assert.equal(sent["metadata[term]"], t.id);
+    assert.equal(sent["line_items[0][price_data][product_data][name]"], `LEKHA Financials ${plan === "paid" ? "Paid" : "Premium"}, ${t.label}`);
+  }
+  for (const bad of ["7d", "toString", 30]) { fresh(); assert.equal((await call({ plan: "paid", method: "qr", term: bad })).code, 400); assert.equal(sent, null); }
   // the card button is unchanged
   fresh(); await call({ plan: "paid" }); assert.equal(sent.mode, "subscription"); assert.ok(!("payment_method_types[0]" in sent));
 
@@ -119,6 +131,15 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} !~ ${b}`);
   assert.equal(await event("checkout.session.completed", session("cs_12", "paid")), 200); near(daysLeft(), 60);
   assert.equal(await event("checkout.session.completed", session("cs_11", "paid")), 200); near(daysLeft(), 60);
 
+  // a longer term grants its own number of days, only for its own price
+  fresh(); assert.equal(await event("checkout.session.completed", termSession("cs_20", "paid", "365d", TERMS[3].thb.paid)), 200); near(daysLeft(), 365);
+  assert.equal(await event("checkout.session.completed", termSession("cs_21", "paid", "90d", TERMS[1].thb.paid)), 200); near(daysLeft(), 455);
+  await event("checkout.session.completed", termSession("cs_22", "premium", "180d", TERMS[2].thb.premium)); near(daysLeft(), 180 + 455 * 399 / 599); assert.equal(profile.plan, "premium");
+  fresh();
+  assert.equal(await event("checkout.session.completed", termSession("cs_23", "paid", "365d", 399)), 500, "30 days' money does not buy a year");
+  assert.equal(await event("checkout.session.completed", termSession("cs_24", "paid", "10y", 399)), 500);
+  assert.equal(tierOf(profile), "free");
+
   // the one-day grace covers a late card renewal; a pass has none
   const ago = (h) => new Date(Date.now() - h * 36e5).toISOString(), row = (id) => ({ plan: "paid", sub_status: "active", period_end: ago(1), stripe_subscription_id: id });
   assert.equal(tierOf(row("sub_a")), "paid"); assert.equal(tierOf(row("cs_x")), "free");
@@ -129,6 +150,8 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} !~ ${b}`);
   P.rememberPlan("paid", { method: "qr" }, store, 1); P.rememberPlan("paid", { email: "a@x.test" }, store, 2); P.awaitEmail("a@x.test", store, 3);
   assert.equal(P.pendingMethod(store, 4), "qr"); P.rememberPlan("premium", {}, store, 5); assert.equal(P.pendingMethod(store, 6), "card", "another plan starts again");
   P.rememberPlan("premium", { method: "qr" }, store, 7); P.rememberPlan("premium", { method: "card" }, store, 8); assert.equal(P.pendingMethod(store, 9), "card");
+  P.rememberPlan("paid", { method: "qr", term: "180d" }, store, 10); P.rememberPlan("paid", { email: "a@x.test" }, store, 11); assert.equal(P.pendingTerm(store, 12), "180d");
+  P.rememberPlan("premium", { method: "qr" }, store, 13); assert.equal(P.pendingTerm(store, 14), "30d", "another plan starts again");
   const me = (tier, extra) => ({ tier, ...extra });
   assert.equal(P.nextStep("paid", me("paid", { pass: true }), "qr"), "checkout", "extending a pass");
   assert.equal(P.nextStep("premium", me("paid", { pass: true }), "qr"), "checkout");

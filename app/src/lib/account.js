@@ -13,7 +13,7 @@ export const logout = async () => { await post("/api/auth/logout", {}, true).cat
 export const changePassword = async (password) => { const j = await post("/api/auth/password", { password }, true); capture("password_changed"); return j }
 export const changeEmail = async (email, password) => { const j = await post("/api/auth/email", { email, password }, true); capture("email_change_requested"); return j }
 export const deleteAccount = async (password, confirm) => { const j = await post("/api/auth/delete", { password, confirm }, true); capture("account_deleted"); reset(); return j }
-export const checkout = async (plan, method = "card") => { capture("checkout_started", { plan, method, surface: "app" }); return post("/api/billing/checkout", method === "qr" ? { plan, method } : { plan }, true) }
+export const checkout = async (plan, method = "card", term) => { capture("checkout_started", { plan, method, term: method === "qr" ? term : undefined, surface: "app" }); return post("/api/billing/checkout", method === "qr" ? { plan, method, term } : { plan }, true) }
 export const portal = async () => { capture("billing_portal_opened"); return post("/api/billing/portal", {}, true) }
 export const setPref = (k, v) => { try { window.PT_UI.setPref(k, v) } catch (e) {} }
 export const getPref = (k, d) => { try { const v = window.PT_UI.getPref(k); return v == null ? d : v } catch (e) { return d } }

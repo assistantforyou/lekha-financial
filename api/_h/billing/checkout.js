@@ -1,5 +1,6 @@
-// POST /api/billing/checkout {plan:"paid"|"premium", method?:"qr"} (signed in) -> {url} of a Stripe Checkout page.
-// method "qr" is PromptPay: one payment for 30 days (api/_pass.js). Stripe offers no PromptPay on subscriptions.
+// POST /api/billing/checkout {plan:"paid"|"premium", method?:"qr", term?:"30d"|"90d"|"180d"|"365d"} (signed in) -> {url} of a
+// Stripe Checkout page. method "qr" is PromptPay: one payment for the chosen term (api/_pass.js), 30 days if none is given.
+// Stripe offers no PromptPay on subscriptions.
 // Paid = ฿399/month (STRIPE_PRICE_PAID), Premium = ฿599/month (STRIPE_PRICE_PREMIUM).
 // The redirect back (?billing=success) grants nothing: only the signed webhook changes the plan.
 // One active subscription at a time: switching plans goes through the Stripe billing portal.
@@ -43,6 +44,8 @@ module.exports = async (req, res) => {
   const plan = req.body?.plan ?? "premium";
   if (plan !== "paid" && plan !== "premium") return res.status(400).json({ error: "Choose Paid or Premium." });
   const qr = req.body?.method === "qr";
+  const term = qr ? pass.termOf(req.body.term) : null;
+  if (qr && !term) return res.status(400).json({ error: "Choose how long to pay for." });
   const prices = priceMap();
   const priceId = prices[plan];
   if (!process.env.STRIPE_SECRET_KEY || (!qr && !priceId)) return res.status(503).json({ error: `Payments for the ${PLANS[plan].label} plan are not set up on this site yet.` });
@@ -85,10 +88,10 @@ module.exports = async (req, res) => {
     if (!callback) return res.status(503).json({ error: "Billing return address is not configured." });
     const origin = new URL(callback).origin;
     const back = { success_url: origin + ret + "?billing=success", cancel_url: origin + ret + "?billing=cancel" };
-    const meta = { kind: "pass", plan, user_id: u.id };
+    const meta = qr && { kind: "pass", plan, term: term.id, user_id: u.id };
     const s = await stripe("POST", "checkout/sessions", qr ? {
       mode: "payment", customer, client_reference_id: u.id, payment_method_types: { 0: "promptpay" },
-      line_items: { 0: { quantity: 1, price_data: { currency: "thb", unit_amount: PRICING[plan].thb * 100, product_data: { name: `LEKHA Financials ${PLANS[plan].label}, ${pass.DAYS} days`, description: "One payment by PromptPay QR. It does not renew." } } } },
+      line_items: { 0: { quantity: 1, price_data: { currency: "thb", unit_amount: term.thb[plan] * 100, product_data: { name: `LEKHA Financials ${PLANS[plan].label}, ${term.label}`, description: "One payment by PromptPay QR. It does not renew." } } } },
       ...back, metadata: meta, payment_intent_data: { metadata: meta },
     } : {
       mode: "subscription", customer, client_reference_id: u.id,

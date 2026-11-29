@@ -24,13 +24,15 @@ function read(store, now) {
 function write(store, rec) { try { store.setItem(KEY, JSON.stringify(rec)) } catch (e) {} }
 
 /* `email` (when known) limits the choice to that account. An e-mail link already on its way stays expected. */
-/* `method` is how they chose to pay ("card" or "qr"); left out, the choice already made for this plan stands. */
-export function rememberPlan(plan, { email, method } = {}, store = local(), now = Date.now()) {
+/* `method` is how they chose to pay ("card" or "qr") and `term` how long a QR payment is for (api/_data/passes.json);
+   left out, the choice already made for this plan stands. */
+export function rememberPlan(plan, { email, method, term } = {}, store = local(), now = Date.now()) {
   if (!PLANS.includes(plan)) return
   const was = read(store, now)
-  const how = method || (was && was.plan === plan && was.method) || "card"
-  write(store, { plan, at: now, email: norm(email) || (was && was.email) || "", awaiting: !!(was && was.awaiting), method: how })
+  const same = was && was.plan === plan ? was : null, how = method || (same && same.method) || "card", long = term || (same && same.term) || "30d"
+  write(store, { plan, at: now, email: norm(email) || (was && was.email) || "", awaiting: !!(was && was.awaiting), method: how, term: long })
 }
+export const pendingTerm = (store = local(), now = Date.now()) => { const r = read(store, now); return (r && r.term) || "30d" }
 export const pendingMethod = (store = local(), now = Date.now()) => { const r = read(store, now); return r && r.method === "qr" ? "qr" : "card" }
 /* a confirmation (or password reset) e-mail was sent: closing the dialog must no longer forget the choice */
 export function awaitEmail(email, store = local(), now = Date.now()) {

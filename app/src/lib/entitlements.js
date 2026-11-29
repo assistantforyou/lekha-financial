@@ -2,8 +2,12 @@
 // so a route and the endpoints behind it always resolve to the same decision. Nothing here is security:
 // every restricted endpoint re-checks the verified subscription server-side.
 import ENT from "../../../api/_data/entitlements.json"
+import PASSES from "../../../api/_data/passes.json"
 
 export const PRICE = { free: "฿0/month", paid: "฿399/month", premium: "฿599/month" }
+export const TERMS = PASSES.terms   // QR (PromptPay) terms and prices; the server decides what is charged
+export const termOf = (id) => TERMS.find((t) => t.id === id) || TERMS[0]
+export const baht = (n) => "฿" + n.toLocaleString("en-US")
 export const PLAN_NAME = { free: "Free", paid: "Paid", premium: "Premium" }
 export const FEATURES = ENT.features
 export const QUOTAS = ENT.quotas

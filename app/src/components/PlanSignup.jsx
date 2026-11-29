@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ReleasePolicies } from "@/components/ReleasePolicies"
 import { GoogleButton } from "@/components/GoogleButton"
 import * as A from "@/lib/account"
-import { PLAN_NAME, PRICE } from "@/lib/entitlements"
+import { PLAN_NAME, PRICE, baht, termOf } from "@/lib/entitlements"
 import { awaitEmail, awaitingEmail } from "@/lib/planIntent"
 import { track } from "@/lib/pixel"
 
@@ -12,7 +12,7 @@ import { track } from "@/lib/pixel"
    Same account calls as the profile page (lib/account.js). `onSignedIn(email)` carries on to checkout; closing it
    leaves the visitor on the Plans page. Its words follow the visitor's language (public/pt-signin.js).
    Views: signup (default) | login | confirm (an e-mail link has to be opened first) | recover. */
-export default function PlanSignup({ plan, method, onClose, onSignedIn }) {
+export default function PlanSignup({ plan, method, term, onClose, onSignedIn }) {
   const paid = plan !== "free", name = PLAN_NAME[plan], S = window.PT_SIGNIN
   const [lang] = useState(() => S.lang()), t = (key) => S.t(key, lang)
   const [expected] = useState(() => awaitingEmail())   // reopened while a confirmation e-mail is outstanding: start at sign-in
@@ -74,7 +74,7 @@ export default function PlanSignup({ plan, method, onClose, onSignedIn }) {
       {/* "shell": the dialog renders outside the app root, so it asks for the shell's scoped style reset (index.css) */}
       <DialogContent className="shell si si-themed si-sheet notranslate max-w-[420px]" translate="no" lang={lang} data-plan-signup={plan} hideClose={done}
         onOpenAutoFocus={(e) => { if (!matchMedia("(pointer: fine)").matches) { e.preventDefault(); e.currentTarget.focus() } }}>
-        <DialogHeader className="gap-1 text-left"><DialogTitle className="si-title pr-8">{title}</DialogTitle><DialogDescription className="si-sub">{name} · {paid && method === "qr" ? `${PRICE[plan].replace(/\/(month|mo)$/, "")} · ${t("days30")} · QR` : PRICE[plan].replace(/\/(month|mo)$/, t("perMonth"))}</DialogDescription></DialogHeader>
+        <DialogHeader className="gap-1 text-left"><DialogTitle className="si-title pr-8">{title}</DialogTitle><DialogDescription className="si-sub">{name} · {paid && method === "qr" ? `${baht(termOf(term).thb[plan])} · ${S.t("days", lang, termOf(term).days)} · QR` : PRICE[plan].replace(/\/(month|mo)$/, t("perMonth"))}</DialogDescription></DialogHeader>
         {view === "confirm" ? (
           <div className="si-stack si-center" data-signin="confirm">
             <div><p className="si-strong">{email}</p><p className="si-sub">{t("tap")}</p></div>

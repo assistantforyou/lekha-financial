@@ -62,7 +62,7 @@
     emailChanged: ["Email changed", "เปลี่ยนอีเมลแล้ว", "邮箱已更改", "電子郵件已更改", "メールを変更しました", "이메일이 변경되었습니다", "Correo cambiado", "ईमेल बदल गया", "Đã đổi email", "E-mail modifié"],
     notFinished: ["Sign-in didn't finish. Try again.", "เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่", "登录未完成，请重试。", "登入未完成，請重試。", "ログインが完了しませんでした。", "로그인이 완료되지 않았습니다.", "No se completó. Inténtalo de nuevo.", "साइन इन पूरा नहीं हुआ।", "Chưa đăng nhập xong. Thử lại.", "Connexion interrompue. Réessayez."],
     checkoutNext: ["Checkout opens next.", "ขั้นตอนถัดไปคือการชำระเงิน", "接下来进入付款页面。", "接下來進入付款頁面。", "次は支払い画面です。", "다음은 결제 화면입니다.", "Luego se abre el pago.", "आगे भुगतान पेज खुलेगा।", "Tiếp theo là thanh toán.", "Le paiement s'ouvre ensuite."],
-    days30: ["30 days", "30 วัน", "30 天", "30 天", "30日間", "30일", "30 días", "30 दिन", "30 ngày", "30 jours"],
+    days: ["{0} days", "{0} วัน", "{0} 天", "{0} 天", "{0}日間", "{0}일", "{0} días", "{0} दिन", "{0} ngày", "{0} jours"],
     perMonth: ["/month", "/เดือน", "/月", "/月", "/月", "/월", "/mes", "/महीना", "/tháng", "/mois"],
     openingCheckout: ["Opening checkout…", "กำลังเปิดหน้าชำระเงิน…", "正在打开付款页面…", "正在開啟付款頁面…", "支払い画面を開いています…", "결제 화면을 여는 중…", "Abriendo el pago…", "भुगतान पेज खुल रहा है…", "Đang mở thanh toán…", "Ouverture du paiement…"]
   };
