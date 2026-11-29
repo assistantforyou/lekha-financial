@@ -1,4 +1,5 @@
-// POST /api/billing/checkout {plan:"paid"|"premium"} (signed in) -> {url} of a Stripe Checkout page.
+// POST /api/billing/checkout {plan:"paid"|"premium", method?:"qr"} (signed in) -> {url} of a Stripe Checkout page.
+// method "qr" is PromptPay: one payment for 30 days (api/_pass.js). Stripe offers no PromptPay on subscriptions.
 // Paid = ฿399/month (STRIPE_PRICE_PAID), Premium = ฿599/month (STRIPE_PRICE_PREMIUM).
 // The redirect back (?billing=success) grants nothing: only the signed webhook changes the plan.
 // One active subscription at a time: switching plans goes through the Stripe billing portal.
@@ -6,6 +7,7 @@ const { callbackUrl, requireUser, profile, updateProfile } = require("../../_aut
 const { rateHit } = require("../../_lib");
 const { stripe, priceMap } = require("../../_stripe");
 const { PRICING } = require("../../_tiers");
+const pass = require("../../_pass");
 
 // The configured Stripe price must be exactly the advertised plan price (api/_tiers.js PRICING): active,
 // THB, monthly, licensed. This is checked again here, before a customer is ever sent to Checkout, because a
@@ -40,20 +42,27 @@ module.exports = async (req, res) => {
   }
   const plan = req.body?.plan ?? "premium";
   if (plan !== "paid" && plan !== "premium") return res.status(400).json({ error: "Choose Paid or Premium." });
+  const qr = req.body?.method === "qr";
   const prices = priceMap();
   const priceId = prices[plan];
-  if (!process.env.STRIPE_SECRET_KEY || !priceId) return res.status(503).json({ error: `Payments for the ${PLANS[plan].label} plan are not set up on this site yet.` });
-  if (prices.issues.length) {
+  if (!process.env.STRIPE_SECRET_KEY || (!qr && !priceId)) return res.status(503).json({ error: `Payments for the ${PLANS[plan].label} plan are not set up on this site yet.` });
+  if (!qr && prices.issues.length) {
     // one price granting two plans would let a buyer pay one plan's price for the other: refuse both plans
     console.error(JSON.stringify({ event: "billing_price_conflict", plan }));
     return res.status(503).json({ error: `Checkout for the ${PLANS[plan].label} plan is paused while its price is updated. Nothing was charged.`, code: "price_conflict" });
   }
   try {
     const p = await profile(u);
-    if (p.stripe_subscription_id && !["canceled", "incomplete_expired"].includes(p.sub_status)) {
+    if (p.stripe_subscription_id && !pass.isPass(p.stripe_subscription_id) && !["canceled", "incomplete_expired"].includes(p.sub_status)) {
       return res.status(409).json({ error: "You already have an active subscription. Use Manage subscription to switch plans." });
     }
-    if (!(await priceMatches(plan, priceId))) {
+    if (pass.running(p) && !qr) {
+      return res.status(409).json({ error: `Your QR payment covers you until ${p.period_end.slice(0, 10)}. Card billing can start after that date.`, code: "pass_running" });
+    }
+    if (pass.running(p) && p.plan === "premium" && plan === "paid") {
+      return res.status(409).json({ error: `Premium is already paid until ${p.period_end.slice(0, 10)}.`, code: "pass_running" });
+    }
+    if (!qr && !(await priceMatches(plan, priceId))) {
       console.error(JSON.stringify({ event: "billing_price_mismatch", plan, expectedSatang: PRICING[plan].thb * 100 }));
       return res.status(503).json({ error: `Checkout for the ${PLANS[plan].label} plan is paused while its price is updated. Nothing was charged.`, code: "price_mismatch" });
     }
@@ -75,11 +84,16 @@ module.exports = async (req, res) => {
     const callback = callbackUrl(req);
     if (!callback) return res.status(503).json({ error: "Billing return address is not configured." });
     const origin = new URL(callback).origin;
-    const s = await stripe("POST", "checkout/sessions", {
+    const back = { success_url: origin + ret + "?billing=success", cancel_url: origin + ret + "?billing=cancel" };
+    const meta = { kind: "pass", plan, user_id: u.id };
+    const s = await stripe("POST", "checkout/sessions", qr ? {
+      mode: "payment", customer, client_reference_id: u.id, payment_method_types: { 0: "promptpay" },
+      line_items: { 0: { quantity: 1, price_data: { currency: "thb", unit_amount: PRICING[plan].thb * 100, product_data: { name: `LEKHA Financials ${PLANS[plan].label}, ${pass.DAYS} days`, description: "One payment by PromptPay QR. It does not renew." } } } },
+      ...back, metadata: meta, payment_intent_data: { metadata: meta },
+    } : {
       mode: "subscription", customer, client_reference_id: u.id,
       line_items: { 0: { price: priceId, quantity: 1 } },
-      success_url: origin + ret + "?billing=success", cancel_url: origin + ret + "?billing=cancel",
-      allow_promotion_codes: "true", subscription_data: { metadata: { user_id: u.id, plan } },
+      ...back, allow_promotion_codes: "true", subscription_data: { metadata: { user_id: u.id, plan } },
     });
     return res.status(200).json({ url: s.url });
   } catch (e) {

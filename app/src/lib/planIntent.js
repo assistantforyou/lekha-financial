@@ -24,11 +24,14 @@ function read(store, now) {
 function write(store, rec) { try { store.setItem(KEY, JSON.stringify(rec)) } catch (e) {} }
 
 /* `email` (when known) limits the choice to that account. An e-mail link already on its way stays expected. */
-export function rememberPlan(plan, { email } = {}, store = local(), now = Date.now()) {
+/* `method` is how they chose to pay ("card" or "qr"); left out, the choice already made for this plan stands. */
+export function rememberPlan(plan, { email, method } = {}, store = local(), now = Date.now()) {
   if (!PLANS.includes(plan)) return
   const was = read(store, now)
-  write(store, { plan, at: now, email: norm(email) || (was && was.email) || "", awaiting: !!(was && was.awaiting) })
+  const how = method || (was && was.plan === plan && was.method) || "card"
+  write(store, { plan, at: now, email: norm(email) || (was && was.email) || "", awaiting: !!(was && was.awaiting), method: how })
 }
+export const pendingMethod = (store = local(), now = Date.now()) => { const r = read(store, now); return r && r.method === "qr" ? "qr" : "card" }
 /* a confirmation (or password reset) e-mail was sent: closing the dialog must no longer forget the choice */
 export function awaitEmail(email, store = local(), now = Date.now()) {
   const was = read(store, now); if (was) write(store, { ...was, email: norm(email), awaiting: true, at: now })
@@ -63,9 +66,16 @@ export function oneTab(job, locks = typeof navigator !== "undefined" ? navigator
 
 /* What the signed-in account does with the picked plan: the same rules as the buttons on the Plans page.
    `me` is the verified record from /api/auth/me. */
-export function nextStep(plan, me) {
+export function nextStep(plan, me, method) {
   if (plan === "free") return "included"
   const tier = me && me.tier
+  // QR buys 30 more days, also of the plan already held; a card subscriber stays with the card (server rules: api/_pass.js)
+  if (method === "qr") {
+    if (tier === "premium" && plan !== "premium") return "covered"
+    if (me && me.pass) return "checkout"
+    if (tier === plan) return "current"
+    return tier === "paid" || tier === "premium" ? "portal" : "checkout"
+  }
   if (tier === plan) return "current"
   if (tier === "premium") return "covered"
   const lapsed = ["past_due", "unpaid", "incomplete"].includes(me && me.sub_status)

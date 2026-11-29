@@ -69,6 +69,18 @@ Free ฿0 / Paid ฿399 / Premium ฿599; the Demo is a preview, never a plan. T
 * Return from Stripe is decided in `app/src/lib/billingReturn.js` (`api/_billingreturn.test.js`): the webhook may land before or after the page loads.
 * Checkout asks Stripe for a returning customer's subscriptions before opening a session, so a slow or failing webhook cannot lead to a second charge.
 
+## QR payment (PromptPay, 29 Nov 2026)
+Stripe offers PromptPay only for one-off payments (and hand-paid invoices), never for auto-renewing subscriptions, so the card checkout cannot show it. "Pay by QR for 30 days" opens a `mode: payment` Checkout (`method: "qr"`), and the webhook grants the plan only when the session is paid (`api/_pass.js`, tested by `api/_pass.test.js`).
+* A pass is marked by the Checkout session id (`cs_...`) in `pt_profiles.stripe_subscription_id`; no database change. It ends by itself through `period_end` (`tierOf`), with the usual one-day grace. Paying again adds 30 days; upgrading carries unused days over at their money value.
+* A card subscriber cannot buy a pass, and a running pass refuses a card checkout, so nobody pays twice. A pass paid while a card subscription is active is logged as `billing_pass_needs_refund` and must be refunded by hand. A refund does not remove access: edit the profile.
+* No renewal reminder exists. The webhook handles `checkout.session.async_payment_succeeded` as well as `completed`.
+
+## Tickers without an exchange suffix (29 Nov 2026)
+A visitor typed `BBL` (Bangkok Bank, `BBL.BK`) and met a dead end. Rules, all locked by `api/_listings.test.js`:
+* `api/_data/set.json` is the built-in list of larger Thai stocks, used by server search and the instant browser search. Search always asks an external provider when a ticker-like query has no exact match.
+* A failed price lookup carries `listing {suggest, redirect}` (`listingHint`). The company page redirects only when the SEC directory shows no US company under that ticker; otherwise it offers buttons. The AI tools get the same hint.
+* A daily series that ended more than 45 days ago is treated as no data (`api/_fin/listings.js`): Alpaca returns 2022 prices of a delisted security for `BBL`.
+
 ## Picking a plan without an account (26 Nov 2026)
 A plan button on Plans & billing never sends the visitor to another page to sign up. The plan goes in the route (`#/account/plans?plan=paid|premium|free`) and `components/PlanSignup.jsx` opens over the page (sign up, sign in, confirm e-mail, reset password); a signed-in account in `?demo=1` leaves the demo instead. After sign-in the app reloads as the account and the Plans page carries on to checkout, the billing portal or a "you already have it" message (`nextStep` in `lib/planIntent.js`, tested by `api/_planintent.test.js`). The choice is also kept in `ptpub.v1.app.planIntent` for one hour so it survives the e-mail confirmation round trip through `/login.html`; it is consumed only at the moment of leaving for Stripe because `pt-state.js` can reload the page first (`PT_SYNC.first`). The Quick Tour does not auto-start on a page load that began this way. Production requires e-mail confirmation; the link signs this browser in (below) and checkout opens from there. Only one tab carries a picked plan on (`oneTab` in `planIntent.js`): two checkout requests at once cancel each other out.
 

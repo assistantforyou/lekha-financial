@@ -38,7 +38,7 @@ Interactive elements can opt out of replay with `data-ph-block`, or be masked wi
 
 Shell and navigation: `screen_viewed`, `nav_item_clicked`, `nav_group_toggled`, `nav_groups_toggled`, `nav_filter_used`, `nav_toggled`, `search_opened`, `search_result_opened`, `currency_changed`, `prices_refreshed`, `theme_opened`, `language_opened`, `layout_customize_toggled`, `account_opened`, `account_clicked`, `ai_entry_clicked`.
 
-Accounts and billing: `signed_in`, `signup_completed`, `signed_out`, `password_changed`, `password_recovery_requested`, `email_change_requested`, `account_deleted`, `data_exported`, `data_imported`, `checkout_started`, `checkout_returned`, `billing_portal_opened`, `plan_activated`, `paywall_viewed`, `upgrade_clicked`, `plans_compared`, `subscription_synced` (server, Stripe webhook).
+Accounts and billing: `signed_in`, `signup_completed`, `signed_out`, `password_changed`, `password_recovery_requested`, `email_change_requested`, `account_deleted`, `data_exported`, `data_imported`, `checkout_started`, `checkout_returned`, `billing_portal_opened`, `plan_activated`, `paywall_viewed`, `upgrade_clicked`, `plans_compared`, `subscription_synced` and `pass_paid` (server, Stripe webhook).
 
 Research: `company_opened`, `company_tab_viewed`, `watchlist_changed`, `watchlist_add_rejected`, `council_started`, `council_completed`, `council_failed`, `report_opened`, `report_deleted`, `agent_question_started`, `agent_question_completed`, `agent_question_stopped`, `agent_question_failed`, `agent_signup_wall`, `agent_thread_started`, `agent_thread_opened`, `agent_thread_deleted`, `agent_mode_changed`.
 

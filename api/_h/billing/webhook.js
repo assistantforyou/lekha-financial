@@ -2,6 +2,7 @@
 const { sb } = require("../../_lib");
 const { stripe, verifySignature, periodEnd, priceMap } = require("../../_stripe");
 const ph = require("../../_ph");
+const { applyPass } = require("../../_pass");
 
 const raw = (req) => new Promise((resolve, reject) => { const c = []; req.on("data", (d) => c.push(d)); req.on("end", () => resolve(Buffer.concat(c).toString("utf8"))); req.on("error", reject); });
 
@@ -78,6 +79,9 @@ module.exports = async (req, res) => {
     if (ev.type === "checkout.session.completed" && o.mode === "subscription" && o.subscription) {
       const sub = await stripe("GET", "subscriptions/" + o.subscription);
       await applySub(sub, o.client_reference_id || (sub.metadata && sub.metadata.user_id));
+    } else if (/^checkout\.session\.(completed|async_payment_succeeded)$/.test(ev.type) && o && o.mode === "payment") {
+      const done = await applyPass(o);
+      if (done) ph.capture("pass_paid", done.userId, { plan: done.plan, source: "stripe_webhook" });
     } else if (/^customer\.subscription\.(created|updated|deleted|paused|resumed)$/.test(ev.type) && o && o.id) {
       // events can arrive out of order: always store Stripe's current state, never the event's snapshot
       let sub;

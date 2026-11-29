@@ -19,6 +19,7 @@ const C = require("./calc");
 const obs = require("./obs");
 const { cacheFetch } = require("./cache");
 const { allowed, policyTag } = require("../_licensing");
+const L = require("./listings");
 
 const SP = Object.fromEntries(require("../_data/sp500.json").stocks);
 const isCrypto = (s) => /-USD$/i.test(s) || /^(BTC|ETH|SOL|XRP|DOGE|ADA)$/i.test(s);
@@ -73,11 +74,17 @@ async function getQuotes(symbols, { asOf } = {}) {
 async function getHistoricalPrices(symbol, { days = 365, asOf } = {}) {
   const s = sym(symbol), d = Math.max(5, Math.min(3650, +days || 365));
   if (asOf) { const r = await getHistoricalPrices(s, { days: Math.min(3650, d + gapDays(asOf) + 7) }), from = shift(asOf, -d); return { data: r.data.filter((b) => day(b[0]) <= asOf && day(b[0]) >= from), meta: { ...r.meta, asOf } }; }
-  return cached("history", `${s}/${d}`, () => {
+  const guard = !isCrypto(s) && !isIntl(s), ended = (rows) => guard && rows.length && !L.isCurrent(rows[rows.length - 1][0]);
+  // a long look-back on a reused or delisted US ticker returns somebody else's old prices: treat that as no data
+  const us = (prov) => [prov, async () => { const rows = await prov.history(s, { days: d }); if (rows && ended(rows)) throw new Error("stale_history"); return rows; }];
+  const r = await cached("history", `${s}/${d}`, () => {
     if (isCrypto(s)) return chain("history", [[P.coingecko, () => P.coingecko.history(s, { days: d })]]);
     if (isIntl(s)) return chain("history", [[P.yahoo, () => P.yahoo.history(s, { days: d })], [P.twelvedata, () => P.twelvedata.history(s, { days: d })]]);
-    return chain("history", [[P.alpaca, () => P.alpaca.history(s, { days: d })], [P.twelvedata, () => P.twelvedata.history(s, { days: d })], [P.yahoo, () => P.yahoo.history(s, { days: d })]]);
+    return chain("history", [us(P.alpaca), us(P.twelvedata), us(P.yahoo)]);
   });
+  // checked again after the cache, which may still hold (or serve as a stale fallback) a series stored before this rule
+  if (ended(r.data)) throw Object.assign(new Error("no_current_history"), { status: 404, attempts: r.meta.attempts });
+  return r;
 }
 
 async function getIntradayPrices(symbol, { days = 1, asOf } = {}) {
@@ -277,18 +284,43 @@ async function search(query, { limit = 12 } = {}) {
   const ql = q.toLowerCase(), results = [], seen = new Set(), push = (r) => { const k = r.symbol + "|" + r.type; if (!seen.has(k)) { seen.add(k); results.push(r); } };
   const base = (r) => (r.symbol.toLowerCase() === ql ? 0 : r.symbol.toLowerCase().startsWith(ql) ? 1 : r.name.toLowerCase().startsWith(ql) ? 2 : r.name.toLowerCase().includes(ql) ? 3 : 4);
   // tie-breakers: S&P 500 members first, then plain US tickers, then SEC-registered names; exchange-suffixed and OTC lines last
-  const score = (r) => base(r) * 10 + (SP[r.symbol] ? 0 : /[.=^]/.test(r.symbol) ? 6 : r.cik ? 2 : 4) + (/otc/i.test(r.exchange || "") ? 3 : 0);
+  // the same ticker on another exchange (BBL -> BBL.BK) ranks right behind the exact symbol, Thai listings first
+  const listed = (r) => r.symbol.toLowerCase() !== ql && L.baseOf(r.symbol).toLowerCase() === ql;
+  const score = (r) => (listed(r) ? (/\.BK$/i.test(r.symbol) ? 8 : 9) : base(r) * 10 + (SP[r.symbol] ? 0 : /[.=^]/.test(r.symbol) ? 6 : r.cik ? 2 : 4) + (/otc/i.test(r.exchange || "") ? 3 : 0));
   const attempts = [];
   try { const dir = await P.sec.directory(); for (const x of dir) { if (x.ticker.toLowerCase().startsWith(ql) || x.name.toLowerCase().includes(ql)) push({ symbol: x.ticker, name: x.name, exchange: null, type: "equity", cik: x.cik, source: "SEC EDGAR" }); if (results.length > 80) break; } attempts.push({ provider: "sec", status: "ok" }); } catch (e) { attempts.push({ provider: "sec", status: "error" }); }
   for (const [t, n] of ETFS) if (t.toLowerCase().startsWith(ql) || n.toLowerCase().includes(ql)) push({ symbol: t, name: n, exchange: "NYSE Arca", type: "etf", source: "built-in list" });
   for (const [t, n] of INDICES) if (t.toLowerCase().includes(ql) || n.toLowerCase().includes(ql)) push({ symbol: t, name: n, exchange: null, type: "index", source: "built-in list" });
   for (const [t, n] of CRYPTO) if (t.toLowerCase().startsWith(ql) || n.toLowerCase().includes(ql)) push({ symbol: t, name: n, exchange: "Crypto", type: "crypto", source: "built-in list" });
-  if (results.length < 6) for (const prov of [P.finnhub, P.fmp, P.yahoo]) { if ((prov.configured && !prov.configured()) || !allowed(prov.name)) continue; try { (await prov.search(q)).forEach(push); attempts.push({ provider: prov.name, status: "ok" }); break; } catch (e) { attempts.push({ provider: prov.name, status: "error" }); } }
+  L.matching(q).forEach(push);
+  // The external search is also asked when the query reads as a ticker and nothing carries it yet: a long list of US names
+  // that merely contain the letters must not hide the real listing.
+  const tickerLike = /^[a-z0-9]{2,8}$/.test(ql), found = () => results.some((r) => L.baseOf(r.symbol).toLowerCase() === ql);
+  if (results.length < 6 || (tickerLike && !found())) for (const prov of [P.finnhub, P.fmp, P.yahoo]) { if ((prov.configured && !prov.configured()) || !allowed(prov.name)) continue; try { (await prov.search(q)).forEach(push); attempts.push({ provider: prov.name, status: "ok" }); if (!tickerLike || found()) break; } catch (e) { attempts.push({ provider: prov.name, status: "error" }); } }
   results.sort((a, b) => score(a) - score(b));
   const concepts = CONCEPTS.filter((c) => c.term.toLowerCase().includes(ql) || c.id.includes(ql)).slice(0, 3);
   const top = results[0];
   const intents = top && top.type !== "index" ? [{ kind: "company", symbol: top.symbol, label: `${top.name} (${top.symbol}) · company workspace`, route: `company/${top.symbol}` }, { kind: "filings", symbol: top.symbol, label: `SEC filings for ${top.symbol}`, route: `company/${top.symbol}?tab=filings` }, { kind: "news", symbol: top.symbol, label: `News about ${top.symbol}`, route: `company/${top.symbol}?tab=news` }] : [];
   return { data: { query: q, results: results.slice(0, limit), concepts, intents }, meta: { source: "merged", attempts } };
+}
+
+// ---------------- a ticker that returned nothing: where does it trade? ----------------
+// Called only after a lookup failed. Returns null, or {suggest, redirect}. `redirect` is set only when the SEC directory
+// confirms there is no US company under that ticker, so a provider outage can never swap one company for another.
+async function listingHint(symbol) {
+  const s = clean(symbol); if (!L.isBare(s)) return null;
+  let list = L.builtIn(s);
+  if (!list.length) for (const prov of [P.finnhub, P.fmp, P.yahoo]) {
+    if ((prov.configured && !prov.configured()) || !allowed(prov.name)) continue;
+    try { list = (await prov.search(s)).filter((r) => r.symbol !== s && L.baseOf(r.symbol) === s); } catch (e) { continue; }
+    if (list.length) break;
+  }
+  if (!list.length) return null;
+  list = [...list].sort((a, b) => /\.BK$/i.test(b.symbol) - /\.BK$/i.test(a.symbol)).slice(0, 4);
+  let us = null;
+  if (SP[s] || ETFS.some(([t]) => t === s)) us = true;
+  else try { const dir = await P.sec.directory(); if (dir && dir.length) us = dir.some((x) => x.ticker === s); } catch (e) { /* unknown */ }
+  return { suggest: list.map(({ symbol, name, exchange }) => ({ symbol, name, exchange })), redirect: us === false && /\.BK$/i.test(list[0].symbol) ? list[0].symbol : null };
 }
 
 // ---------------- web research: search the open web, then read the page when the snippet is not enough ----------------
@@ -393,12 +425,13 @@ async function getCompanyBundle(symbol, { asOf } = {}) {
   const [quote, profile, annual, quarterly, ratios, filings, news, earnings, peers, history] = await Promise.all([
     safe(() => getQuote(s, { asOf })), safe(() => getCompanyProfile(s)), safe(() => getFinancialStatements(s, { type: "annual", asOf })), safe(() => getFinancialStatements(s, { type: "quarterly", asOf })), safe(() => getRatios(s, { asOf })),
     safe(() => getSecFilings(s, { limit: 25, asOf })), safe(() => getNews({ symbol: s, limit: 20, asOf })), safe(() => getEarnings(s, { asOf })), safe(() => getPeers(s)), safe(() => getHistoricalPrices(s, { days: 730, asOf })) ]);
-  return { symbol: s, generatedAt: asOf ? asOf + "T20:00:00Z" : new Date().toISOString(), asOf: asOf || null, quote, profile, annual, quarterly, ratios, filings, news, earnings, peers, history };
+  const listing = quote.ok ? null : await listingHint(s).catch(() => null);
+  return { symbol: s, listing, generatedAt: asOf ? asOf + "T20:00:00Z" : new Date().toISOString(), asOf: asOf || null, quote, profile, annual, quarterly, ratios, filings, news, earnings, peers, history };
 }
 
 function status() {
   return Object.values(P).map((p) => ({ name: p.name, configured: p.configured(), license: p.license || null }));
 }
 
-module.exports = { getQuote, getQuotes, getHistoricalPrices, getIntradayPrices, getMovers, getCompanyProfile, getFinancialStatements, getCompanyFacts, getSecFilings, getNews, getEarnings, getEstimates, getPeers, getMacroSeries, getMacroDashboard, getFX, search, searchWeb, readWeb, getRatios, getValuation, getCompanyBundle,
+module.exports = { listingHint, getQuote, getQuotes, getHistoricalPrices, getIntradayPrices, getMovers, getCompanyProfile, getFinancialStatements, getCompanyFacts, getSecFilings, getNews, getEarnings, getEstimates, getPeers, getMacroSeries, getMacroDashboard, getFX, search, searchWeb, readWeb, getRatios, getValuation, getCompanyBundle,
   status, providers: P, dedupe, norm, chain, sym, CONCEPTS };

@@ -2,6 +2,7 @@
 // Profiles (plan, Stripe ids, synced preferences) live in pt_profiles. Admins: env ADMIN_EMAILS (comma-separated).
 const { sb } = require("./_lib");
 const { TIERS, LIMITS, FEATURES, tierOf, featuresOf, planFor } = require("./_tiers");
+const { isPass } = require("./_pass");
 
 const gotrue = (path, opts = {}) => fetch(`${process.env.SUPABASE_URL}/auth/v1/${path}`, {
   ...opts,
@@ -131,14 +132,15 @@ async function requireAdmin(req, res) {
 // public view of a profile (never Stripe ids). `tier` + `limits` drive UI hints only;
 // `plan` stays as the legacy alias the login bundle reads.
 const publicProfile = (p) => {
-  const tier = tierOf(p);
+  const tier = tierOf(p), pass = isPass(p.stripe_subscription_id);
   return {
     email: p.email,
     plan: tier === "paid" || tier === "premium" ? tier : "free",
     tier,
     limits: LIMITS[tier],
     features: featuresOf(tier),
-    can_manage_billing: !!p.stripe_customer_id,
+    can_manage_billing: !!p.stripe_customer_id && !pass,   // a QR pass has nothing to manage in the billing portal
+    pass: pass && (tier === "paid" || tier === "premium"),
     sub_status: p.sub_status || null,
     period_end: p.period_end || null,
     is_admin: !!p.is_admin,

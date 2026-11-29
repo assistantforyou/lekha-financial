@@ -123,6 +123,8 @@ async function run(name, args, { timeoutMs = 25000, userId = null } = {}) {
     };
   } catch (e) {
     const code = String(e.code || e.message || "error");
+    const hint = input && typeof input.symbol === "string" ? await require("../_fin/service").listingHint(input.symbol).catch(() => null) : null;
+    const where = hint ? [`${String(input.symbol).toUpperCase()} may be listed elsewhere: ${hint.suggest.map((x) => `${x.symbol} (${x.name})`).join(", ")}. If one of these is the company meant, call the tool again with that symbol.`] : [];
     return {
       ok: false,
       name,
@@ -133,7 +135,7 @@ async function run(name, args, { timeoutMs = 25000, userId = null } = {}) {
       kind: "calculated",
       // A failed tool must still say why. An empty line list makes the model report "a reference with
       // no data", which reads like a bug in the answer rather than a missing feed.
-      lines: [`${name} could not return data (${code}). Say this figure is unavailable; do not substitute one.`],
+      lines: [`${name} could not return data (${code}). Say this figure is unavailable; do not substitute one.`, ...where],
     };
   }
 }

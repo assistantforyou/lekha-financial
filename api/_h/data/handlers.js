@@ -14,10 +14,10 @@ const list = (v) => (v ? String(v).split(",").map((x) => x.trim()).filter(Boolea
 const SWR = "public, max-age=30, s-maxage=120, stale-while-revalidate=600";
 
 function ok(res, r, cache) { res.setHeader("Cache-Control", cache || SWR); return res.status(200).json({ data: r.data, meta: r.meta }); }
-function fail(res, e) {
+function fail(res, e, listing) {
   const status = e && e.status && e.status >= 400 && e.status < 600 ? e.status : 502;
   res.setHeader("Cache-Control", "no-store");
-  return res.status(status).json({ error: status === 400 ? "Invalid request." : status === 404 ? "Not found." : "No data provider could serve this request right now.", code: (e && e.message) || "error", attempts: e && e.attempts || undefined });
+  return res.status(status).json({ error: status === 400 ? "Invalid request." : status === 404 ? "Not found." : "No data provider could serve this request right now.", code: (e && e.message) || "error", attempts: e && e.attempts || undefined, listing: listing || undefined });
 }
 
 const GET = {
@@ -31,6 +31,7 @@ const GET = {
   macro: (q, asOf) => (q.id ? svc.getMacroSeries(q.id, { years: num(q.years, 10), asOf }) : svc.getMacroDashboard({ asOf })), fx: (q, asOf) => svc.getFX(q.base || "USD", { asOf }),
 };
 const NOSTORE = new Set(["quote"]);
+const PRICE = new Set(["quote", "history", "intraday"]);   // a failed price lookup also says where the ticker trades
 
 function make(route) {
   if (GET[route]) return async (req, res) => {
@@ -40,7 +41,7 @@ function make(route) {
       const asOf = await asOfFor(req);   // demo visitors get the demo cut-off date; the response differs by caller, so shared caches must key on the token
       res.setHeader("Vary", "Authorization");
       return ok(res, await GET[route](req.query || {}, asOf), NOSTORE.has(route) ? "no-store" : asOf ? undefined : "private, max-age=30");
-    } catch (e) { return fail(res, e); }
+    } catch (e) { return fail(res, e, PRICE.has(route) ? await svc.listingHint(req.query && req.query.symbol).catch(() => null) : null); }
   };
   if (route === "quotes") return async (req, res) => {
     if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });

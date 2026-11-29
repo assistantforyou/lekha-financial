@@ -1,7 +1,11 @@
-import ROWS from "./tickers.json"
+import US from "./tickers.json" with { type: "json" }
+import SET from "../../../api/_data/set.json" with { type: "json" }
 
-/* Instant symbol search, no network: the S&P 500, the common ETFs, indices and crypto (tickers.json, built from SEC and the app's lists).
-   Ranks exact ticker > ticker prefix > name prefix > word prefix > contains > in-order letters (so "aa" finds AAPL, AAL, AMAT...) > one typo.
+const ROWS = [...US, ...SET.map(([symbol, name]) => [symbol, name, "equity"])]
+
+/* Instant symbol search, no network: the S&P 500, the common ETFs, indices and crypto (tickers.json, built from SEC and the app's lists)
+   and the larger Thai stocks (api/_data/set.json, shared with the server).
+   Ranks exact ticker > the same ticker on the Thai exchange > ticker prefix > name prefix > word prefix > contains > in-order letters (so "aa" finds AAPL, AAL, AMAT...) > one typo.
    The server search (/api/data/search) fills in everything else a moment later. */
 const POPULAR = ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "AVGO", "JPM", "V", "WMT", "XOM", "UNH", "LLY", "COST", "NFLX", "AMD", "BRK.B", "SPY", "QQQ", "BTC-USD", "ORCL", "CRM", "ADBE", "KO", "PEP", "DIS", "BA", "INTC", "PYPL"]
 const POP = Object.fromEntries(POPULAR.map((t, i) => [t, i]))
@@ -17,6 +21,7 @@ function oneTypo(q, s) { // true when q is within one edit of s's first q.length
 }
 function score(q, r) {
   if (r.t === q) return 0
+  if (r.t === q + ".bk") return 0.6   // "BBL" is Bangkok Bank
   if (r.t.startsWith(q)) return 1 + (r.t.length - q.length) * 0.02
   if (r.n.startsWith(q)) return 1.6
   if (r.words.some((w) => w.startsWith(q))) return 2

@@ -23,7 +23,7 @@ P.sec.statements = async (s, { type }) => (type === "annual" ? ROWS[s] : []);
 P.sec.profile = async (s) => S.profile({ symbol: s, name: s + " Inc", sector: SECTOR[s] || null, industry: null, source: "test" });
 P.alpaca.configured = () => true;
 P.alpaca.quotes = async (list) => Object.fromEntries(list.map((s) => [s, S.quote({ symbol: s, price: PRICE[s], previousClose: PRICE[s], currency: QCUR[s] || "USD", source: "test", timestamp: new Date().toISOString() })]));
-const days = Array.from({ length: 1500 }, (_, i) => new Date(Date.UTC(2021, 0, 1) + i * 864e5).toISOString().slice(0, 10)).filter((d) => ![0, 6].includes(new Date(d + "T00:00:00Z").getUTCDay()));
+const days = Array.from({ length: 1500 }, (_, i) => iso(1499 - i)).filter((d) => ![0, 6].includes(new Date(d + "T00:00:00Z").getUTCDay()));
 let seed = 11; const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 const mktR = days.map(() => (rnd() - 0.5) * 0.02); let m = 400, st = 100; const mkt = [], stk = [];
 for (let i = 0; i < days.length; i++) { m *= 1 + mktR[i]; st *= 1 + 1.2 * mktR[i] + (rnd() - 0.5) * 0.004; mkt.push(m); stk.push(st); }

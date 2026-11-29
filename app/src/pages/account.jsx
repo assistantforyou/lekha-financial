@@ -1,7 +1,7 @@
 import { track, planParams } from "@/lib/pixel"
 import { ReleasePolicies } from "../components/ReleasePolicies"
 import { useEffect, useRef, useState } from "react"
-import { AlertTriangle, Check, CircleHelp, Download, RefreshCw, Upload, UserRound } from "lucide-react"
+import { AlertTriangle, Check, CircleHelp, Download, RefreshCw, Upload, UserRound, QrCode } from "lucide-react"
 import { ui } from "@/tour/copy"
 import { startTour } from "@/tour/store"
 import { toast } from "sonner"
@@ -22,7 +22,7 @@ import { date, dateTime, num, pct } from "@/lib/fmt"
 import { cn } from "@/lib/utils"
 import { QUOTAS } from "@/lib/entitlements"
 import PlanSignup from "@/components/PlanSignup"
-import { abandonPlan, forgetPlan, isPicked, nextStep, oneTab, pendingPlan, planFromQuery, planPath, rememberPlan, takePlan } from "@/lib/planIntent"
+import { abandonPlan, forgetPlan, isPicked, nextStep, oneTab, pendingPlan, planFromQuery, planPath, rememberPlan, takePlan, pendingMethod } from "@/lib/planIntent"
 
 const Field = ({ label, id, children, hint }) => <div className="space-y-1.5"><Label htmlFor={id}>{label}</Label>{children}{hint && <p className="text-[12px] text-muted-foreground">{hint}</p>}</div>
 const Seg = ({ value, onChange, options, label }) => <div role="group" aria-label={label} className="inline-flex rounded-md border border-border p-0.5">{options.map(([v, l]) => <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className={cn("rounded px-3 py-1.5 text-[13px] transition", value === v ? "bg-accent font-semibold text-foreground" : "text-muted-foreground hover:text-foreground")}>{l}</button>)}</div>
@@ -58,7 +58,7 @@ export function Profile({ navigate, me }) {
     </div>
     <div className="si-group">
       <Row label="Plan" value={plan ? `${PLAN_LABEL[plan] || plan}${me && me.is_admin ? " · Admin" : ""}` : "…"} onClick={() => navigate("account/plans")} />
-      {me && me.period_end && me.tier !== "free" && <Row label="Renews" value={date(me.period_end)} />}
+      {me && me.period_end && me.tier !== "free" && <Row label={me.pass ? "Ends" : "Renews"} value={date(me.period_end)} />}
     </div>
     <div className="si-group">
       <label className="si-row"><span>Display name</span><input id="dn" value={name} maxLength={40} placeholder="Add a name" onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} /></label>
@@ -163,7 +163,7 @@ export function Plans({ item, navigate, me, route }) {
   const sess = useSession(), demo = isDemo(), guest = !(sess && sess.access_token), signedIn = !guest && !demo, cur = signedIn ? (me ? me.tier : "free") : null, [busy, setBusy] = useState(null)
   /* `claim` runs just before leaving for Stripe: a button press drops any picked plan; a resumed one must still own it */
   const leave = async (open, claim) => { try { const j = await open(); if (claim() === false) return setBusy(null); location.href = j.url } catch (e) { forgetPlan(); toast.error(errMsg(e)); setBusy(null) } }
-  const checkout = (plan, claim = forgetPlan) => { setBusy(plan); const pp = planParams(plan); if (pp) track("InitiateCheckout", { ...pp, num_items: 1 }); return leave(() => A.checkout(plan), claim) }
+  const checkout = (plan, claim = forgetPlan, method = "card") => { setBusy(method === "qr" ? plan + "-qr" : plan); const pp = planParams(plan); if (pp) track("InitiateCheckout", { ...pp, num_items: 1 }); return leave(() => A.checkout(plan, method), claim) }
   const manage = (claim = forgetPlan) => { setBusy("portal"); return leave(A.portal, claim) }
 
   /* Picking a plan without being ready to pay for it (lib/planIntent.js). The plan travels in the route (?plan=):
@@ -172,8 +172,10 @@ export function Plans({ item, navigate, me, route }) {
      then the app reloads as the account (the engine reads the session once, at load) and goes on to that plan's next step. */
   const wanted = planFromQuery(route && route.query)
   const clearWanted = () => { history.replaceState(null, "", location.pathname + location.search + "#/account/plans"); window.dispatchEvent(new HashChangeEvent("hashchange")) }
-  const enter = (plan, email) => { rememberPlan(plan, { email }); history.replaceState(null, "", location.pathname + "#/" + planPath(plan)); setTimeout(() => location.reload(), 300) }
-  const pick = (plan) => { if (guest) return navigate(planPath(plan)); if (demo) { setBusy(plan); return enter(plan, sess.email) } return checkout(plan) }
+  const enter = (plan, email, method) => { rememberPlan(plan, { email, method }); history.replaceState(null, "", location.pathname + "#/" + planPath(plan)); setTimeout(() => location.reload(), 300) }
+  const pick = (plan, method = "card") => { if (guest) { rememberPlan(plan, { method }); return navigate(planPath(plan)) } if (demo) { setBusy(plan); return enter(plan, sess.email, method) } return checkout(plan, forgetPlan, method) }
+  // QR (PromptPay) pays for 30 days once. Offered to everyone except a card subscriber, and not for Paid while Premium runs.
+  const pass = !!(signedIn && me && me.pass), qrFor = (id) => id !== "free" && (!signedIn || cur === "free" || pass) && !(id === "paid" && cur === "premium")
   useEffect(() => { if (!guest || !wanted) return; rememberPlan(wanted); return () => { if (!session()) abandonPlan() } }, [guest, wanted])
   const resuming = useRef(false)
   useEffect(() => {
@@ -193,8 +195,8 @@ export function Plans({ item, navigate, me, route }) {
         const who = await api("/api/auth/me", { auth: true }), email = (session() || {}).email
         const claim = () => { const mine = takePlan(wanted, email); if (mine) clearWanted(); return mine }
         if (!isPicked(wanted, email)) { claim(); return setBusy(null) }
-        const step = nextStep(wanted, who)
-        if (step === "checkout") return checkout(wanted, claim)
+        const method = pendingMethod(), step = nextStep(wanted, who, method)
+        if (step === "checkout") return checkout(wanted, claim, method)
         if (step === "portal") return manage(claim)
         setBusy(null)
         if (claim()) toast.success(step === "current" ? `Your account is already on the ${NAME[wanted]} plan.` : step === "covered" ? "Your Premium plan already includes everything in Paid." : "You are signed in. Everything in Free is included with your account.")
@@ -217,14 +219,16 @@ export function Plans({ item, navigate, me, route }) {
           <p className="ml-6 mt-1 text-[12.5px] leading-relaxed text-muted-foreground">{detail}</p>
         </div>)}
       </CardContent>
-      <CardFooter className="pt-0">{t.id === "free" ? (!signedIn ? <Button variant="outline" disabled={!!busy} onClick={() => pick("free")}>Create a free account</Button> : <span className="text-[12.5px] text-muted-foreground">Included with every account.</span>) : cur === t.id ? <span className="text-[12.5px] text-muted-foreground">Your current plan.</span> : t.id === "paid" ? (cur !== "premium" && <Button disabled={!!busy} onClick={() => pick("paid")}>{busy === "paid" ? "Opening checkout…" : "Choose Paid"}</Button>) : <Button disabled={!!busy} onClick={() => cur === "paid" ? manage() : pick("premium")}>{busy === "premium" ? "Opening checkout…" : cur === "paid" ? "Upgrade to Premium" : "Go Premium"}</Button>}</CardFooter></Card>)}</div>
+      <CardFooter className="flex-col items-start gap-2 pt-0">{pass && t.id !== "free" ? (cur === t.id && <span className="text-[12.5px] text-muted-foreground">Your current plan.</span>) : t.id === "free" ? (!signedIn ? <Button variant="outline" disabled={!!busy} onClick={() => pick("free")}>Create a free account</Button> : <span className="text-[12.5px] text-muted-foreground">Included with every account.</span>) : cur === t.id ? <span className="text-[12.5px] text-muted-foreground">Your current plan.</span> : t.id === "paid" ? (cur !== "premium" && <Button disabled={!!busy} onClick={() => pick("paid")}>{busy === "paid" ? "Opening checkout…" : "Choose Paid"}</Button>) : <Button disabled={!!busy} onClick={() => cur === "paid" ? manage() : pick("premium")}>{busy === "premium" ? "Opening checkout…" : cur === "paid" ? "Upgrade to Premium" : "Go Premium"}</Button>}
+        {qrFor(t.id) && <Button variant="outline" data-pay="qr" disabled={!!busy} onClick={() => pick(t.id, "qr")}><QrCode />{busy === t.id + "-qr" ? "Opening checkout…" : pass && cur === t.id ? "Add 30 days by QR" : "Pay by QR for 30 days"}</Button>}</CardFooter></Card>)}</div>
     <Card className="mt-4" data-demo-preview><CardContent className="flex flex-wrap items-center gap-3 pt-5">
       <div className="min-w-0 flex-1 text-sm"><div className="font-semibold">Not ready to sign up? Try the demo.</div><p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">The demo is a free preview, not a plan. It opens every screen on a simulated sample portfolio, needs no account and saves nothing to the service. The analyst answers real questions on that sample data. The demo Council plays pre-written sample reports rather than calling a model.</p></div>
       {demo ? <span className="text-[12.5px] text-muted-foreground">You are in the demo.</span> : <Button variant="outline" asChild><a href="?demo=1">Open the demo</a></Button>}
     </CardContent></Card>
     {signedIn && me?.can_manage_billing && <Card className="mt-4"><CardContent className="flex flex-wrap items-center gap-3 pt-5"><div className="text-sm">Plan <b className="capitalize">{me.tier}</b>{me.period_end ? <> · period ends {date(me.period_end)}</> : null}{me.sub_status ? <> · status {me.sub_status}</> : null}</div><Button className="ml-auto" variant="outline" onClick={() => manage()} disabled={busy === "portal"}>Manage subscription</Button>{["past_due", "unpaid", "incomplete"].includes(me.sub_status) && <Alert className="basis-full"><AlertTriangle className="size-4" /><AlertTitle>Payment not received</AlertTitle><AlertDescription>The latest charge for your subscription failed, so paid features are paused. Update the card in Manage subscription; access returns as soon as Stripe confirms the payment.</AlertDescription></Alert>}</CardContent></Card>}
-    <p className="mt-4 text-[12px] text-muted-foreground">Prices are in Thai baht, billed through Stripe and renew until cancelled in the billing portal. Investment values can fall. Data may be delayed, and projections are hypothetical.</p><ReleasePolicies />
-    {guest && wanted && <PlanSignup key={wanted} plan={wanted} onClose={clearWanted} onSignedIn={(email) => enter(wanted, email)} />}</div>)
+    {pass && <Card className="mt-4" data-pass><CardContent className="pt-5 text-sm">Plan <b className="capitalize">{me.tier}</b>, paid by QR · ends {date(me.period_end)}. It does not renew: pay again by QR to add 30 days.</CardContent></Card>}
+    <p className="mt-4 text-[12px] text-muted-foreground">Prices are in Thai baht and billed through Stripe. Card plans renew monthly until cancelled in the billing portal. A QR payment (PromptPay) buys 30 days and does not renew. Investment values can fall. Data may be delayed, and projections are hypothetical.</p><ReleasePolicies />
+    {guest && wanted && <PlanSignup key={wanted} plan={wanted} onClose={clearWanted} method={pendingMethod()} onSignedIn={(email) => enter(wanted, email)} />}</div>)
 }
 
 /* ---------------- Dashboard layout (the classic layout editor, framed) ---------------- */

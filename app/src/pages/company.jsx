@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useWatchlist, addToWatchlist, removeFromWatchlist } from "@/lib/watchlist"
 import { api, data as fetchData, lastQuote, prefetch, useData } from "@/lib/api"
 import { lookupLocal } from "@/lib/symbols"
+import { companyPath, redirectFor } from "@/lib/listing"
 import { compact, date, dateTime, metric, mult, num, pct, price, tone } from "@/lib/fmt"
 import { cn } from "@/lib/utils"
 import { capture } from "@/lib/analytics"
@@ -39,7 +40,7 @@ function Home({ navigate }) {
   const mv = useData("movers", sector ? { sector } : {}, { refresh: 180000 })
   const m = mv.status === "ok" ? mv.data : null
   return (<div className="space-y-6">
-    <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) { capture("company_opened", { source: "home_search" }); navigate("company/" + encodeURIComponent(q.trim().toUpperCase())) } }} className="flex max-w-xl gap-2"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ticker, e.g. AAPL, SPY, BTC-USD (or press ⌘K to search by name)" className="pl-9" aria-label="Ticker" /></div><Button type="submit">Open</Button></form>
+    <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) { capture("company_opened", { source: "home_search" }); navigate("company/" + encodeURIComponent(q.trim().toUpperCase())) } }} className="flex max-w-xl gap-2"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ticker, e.g. AAPL, PTT.BK, BTC-USD (or press ⌘K to search by name)" className="pl-9" aria-label="Ticker" /></div><Button type="submit">Open</Button></form>
     {pf.rows.length > 0 && <Section title="Your holdings" sub="live prices, largest first">{pf.rows.slice(0, 8).map((r) => <Tile key={r.tk} symbol={r.tk} chg={r.day} price={r.price} navigate={navigate} source="home_holdings" />)}</Section>}
     {wl.length > 0 && <Section title="Your watchlist">{wl.slice(0, 12).map((w) => <Tile key={w.symbol} symbol={w.symbol} name={w.name} navigate={navigate} source="home_watchlist" />)}</Section>}
     {rc.length > 0 && <Section title="Recently viewed">{rc.map((r) => <Tile key={r.symbol} symbol={r.symbol} name={r.name} navigate={navigate} source="home_recent" />)}</Section>}
@@ -163,6 +164,10 @@ function Workspace({ symbol, route, navigate }) {
   useEffect(() => { prefetch("valuation", { symbol }) }, [symbol])   // the valuation input pack loads in parallel with the company bundle, so the Valuation tab is ready when it opens
   useEffect(() => { if (s.status === "ok") prefetch("history", { symbol, days: 1900 }) }, [symbol, s.status])   // warm the tabs people click next so they open instantly
   const nothing = !!b && !q && !prof && !b.annual.ok
+  // A ticker with no US listing (BBL) opens its Thai listing and says so; replace() keeps Back from bouncing straight here again.
+  const to = redirectFor(b, symbol), from = route.query && route.query.get("from")
+  useEffect(() => { if (to) { capture("symbol_redirected", { from: symbol, to }); location.replace("#/" + companyPath(to, symbol, route.query && route.query.get("tab"))) } }, [to])
+  const listings = (!q && b && b.listing && b.listing.suggest) || []
   // Instant header: the name comes from the built-in list and the last price seen for this symbol from this browser, so something real
   // is on screen at once; the live quote (about a second) replaces the remembered one, which is labelled while it stands in.
   const known = useMemo(() => lookupLocal(symbol), [symbol]), seen = useMemo(() => lastQuote(symbol), [symbol])
@@ -179,7 +184,9 @@ function Workspace({ symbol, route, navigate }) {
             : <p className="mt-1 text-sm text-muted-foreground">No live quote available from any provider.</p>}</div>
       <div className="flex gap-2"><Button variant="outline" onClick={() => { capture("watchlist_changed", { action: watched ? "remove" : "add", source: "company" }); watched ? removeFromWatchlist(symbol) : addToWatchlist(symbol, prof && prof.name) }}>{watched ? <><StarOff />Unwatch</> : <><Star />Watch</>}</Button><Button data-tour="ask-ai" onClick={() => setTab("ai")}><Bot />Ask AI</Button></div></div>
     {failed && <ErrorBox message={s.error} attempts={s.attempts} onRetry={s.reload} />}
-    {nothing && <Alert variant="warn"><AlertTitle>No data found for {symbol}</AlertTitle><AlertDescription>Check the ticker. US companies resolve through SEC EDGAR; ETFs, indices and crypto use market data providers (examples: SPY, ^GSPC, BTC-USD, 0700.HK).</AlertDescription></Alert>}
+    {from && symbol.startsWith(from.toUpperCase() + ".") && <Alert><AlertTitle>Showing {symbol}</AlertTitle><AlertDescription><span translate="no">{from.toUpperCase()}</span> has no US listing, so this is its listing on the Thai exchange.</AlertDescription></Alert>}
+    {!to && listings.length > 0 && <Alert variant="warn"><AlertTitle>No price for {symbol}. Did you mean one of these?</AlertTitle><AlertDescription><div className="mt-2 flex flex-wrap gap-2">{listings.map((x) => <Button key={x.symbol} variant="outline" size="sm" onClick={() => navigate(companyPath(x.symbol, symbol))}><span className="font-mono">{x.symbol}</span><span className="max-w-48 truncate text-muted-foreground">{x.name}</span></Button>)}</div></AlertDescription></Alert>}
+    {nothing && !listings.length && <Alert variant="warn"><AlertTitle>No data found for {symbol}</AlertTitle><AlertDescription>Check the ticker. US companies resolve through SEC EDGAR; ETFs, indices and crypto use market data providers; other exchanges need their suffix (examples: SPY, BTC-USD, PTT.BK, 0700.HK).</AlertDescription></Alert>}
     <Tabs value={tab} onValueChange={setTab}><TabsList data-tour="company-tabs" className="h-auto flex-wrap">{TABS.map(([k, l]) => <TabsTrigger key={k} value={k} className="h-8">{l}</TabsTrigger>)}</TabsList>
       {pending ? <div className="pt-4"><DataState s={s} rows={8} /></div> : failed ? null : <>
       <TabsContent value="overview"><Overview b={b} setTab={setTab} symbol={symbol} /></TabsContent><TabsContent value="financials"><Financials b={b} /></TabsContent>
